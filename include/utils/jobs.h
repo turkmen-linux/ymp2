@@ -37,6 +37,7 @@ typedef struct {
     int total;              /**< Total number of jobs added to the manager. */
     pthread_cond_t cond;    /**< Condition variable for signaling job completion. */
     bool failed;            /**< is Jobs failed */
+    bool fail_stop;          /**< Stop all Jobs when one fails */
 } jobs;
 
 /**

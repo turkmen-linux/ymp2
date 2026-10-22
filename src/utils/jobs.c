@@ -21,12 +21,14 @@ static void *worker_thread(void *arg) {
     jobs *j = jb->j;
     int i;
     for (i = jb->id; i < j->total; i += j->parallel) {
-        if (j->failed) {
+        if (j->failed && j->fail_stop) {
             return NULL;
         }
         if (j->jobs[i].call((void *) j->jobs[i].ctx, (void *) j->jobs[i].args) > 0) {
             j->failed = true;
-            return NULL;
+            if(j->fail_stop){
+                return NULL;
+            }
         }
         j->finished++;
     }
@@ -87,6 +89,7 @@ visible jobs *jobs_new() {
     j->total = 0;
     j->parallel = get_nprocs_conf();
     j->failed = false;
+    j->fail_stop = true;
     j->jobs = (job *) calloc(j->max, sizeof(job));
     pthread_cond_init(&j->cond, NULL);
     return j;

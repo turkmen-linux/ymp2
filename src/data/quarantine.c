@@ -248,7 +248,7 @@ visible int quarantine_sync(const char *name) {
         if (links)
             fclose(links);
         status = 0;
-        goto free_quarantine_sync_no_fclose;
+        goto free_quarantine_sync;
     }
 
     // Read each line from the files
@@ -278,7 +278,7 @@ visible int quarantine_sync(const char *name) {
         if (stat != 0) {
             warning(_("Failed to sync: %s => %s\n"), source, target);
             status = stat;
-            goto free_quarantine_sync;
+            continue;
         }
     }
 
@@ -304,10 +304,11 @@ visible int quarantine_sync(const char *name) {
         if (issymlink(target)) {
             unlink(target);
         }
-        status = symlink(line + offset + 1, target);
-        if (status != 0) {
+        int stat = symlink(line + offset + 1, target);
+        if (stat != 0) {
             warning(_("Failed to sync: %s => %s\n"), target, line + offset + 1);
-            goto free_quarantine_sync;
+            status = stat;
+            continue;
         }
     }
 
@@ -336,12 +337,11 @@ visible int quarantine_sync(const char *name) {
     }
 
     // Cleanup: free memory
-free_quarantine_sync:
     if (files)
         fclose(files);
     if (links)
         fclose(links);
-free_quarantine_sync_no_fclose:
+free_quarantine_sync:
     free(rootfs_path);
     free(files_path);
     free(links_path);
@@ -448,6 +448,7 @@ visible bool quarantine_validate() {
     // Sync if validation sucessfully
     if (!status) {
         j = jobs_new();
+        j->fail_stop = false; // dont stop when one fails
         // Iterate through each metadata file
         for (size_t i = 0; metadatas[i]; i++) {
             calculate_leftovers(leftover, basename(metadatas[i]));
