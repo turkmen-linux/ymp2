@@ -124,7 +124,7 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
 
 visible void sandbox_configure_bind(sandbox_handle_t *sandbox, const char *src, const char *target) {
     debug("sandbox bind: %s -> %s\n", src, target);
-    char* tmp = build_string("%s %s", src, target);
+    char *tmp = build_string("%s %s", src, target);
     array_add(sandbox->binds, tmp);
     free(tmp);
 }

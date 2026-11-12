@@ -55,8 +55,8 @@ static char *gitconfig_value(const char *variable) {
 }
 
 #define array_add_free(A, B) \
-    tmp = B; \
-    array_add(A, tmp); \
+    tmp = B;                 \
+    array_add(A, tmp);       \
     free(tmp);
 
 static int template_main(char **args) {
@@ -82,7 +82,7 @@ static int template_main(char **args) {
     free(maint_d);
 
     array *out = array_new();
-    char* tmp = NULL;
+    char *tmp = NULL;
     array_add(out, "#!/usr/bin/env bash\n");
     array_add_free(out, build_string("name='%s'\n", name));
     array_add(out, "release='1'\n");
