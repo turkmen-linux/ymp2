@@ -54,6 +54,11 @@ static char *gitconfig_value(const char *variable) {
     return ret;
 }
 
+#define array_add_free(A, B) \
+    tmp = B; \
+    array_add(A, tmp); \
+    free(tmp);
+
 static int template_main(char **args) {
     (void) args;
     char *name = str_or_def("name", "");
@@ -77,38 +82,81 @@ static int template_main(char **args) {
     free(maint_d);
 
     array *out = array_new();
+    char* tmp = NULL;
     array_add(out, "#!/usr/bin/env bash\n");
-    array_add(out, build_string("name='%s'\n", name));
+    array_add_free(out, build_string("name='%s'\n", name));
     array_add(out, "release='1'\n");
-    array_add(out, build_string("version='%s'\n", version));
-    array_add(out, build_string("url='%s'\n", homepage));
-    array_add(out, build_string("description='%s'\n", description));
-    array_add(out, build_string("email='%s'\n", email));
-    array_add(out, build_string("maintainer='%s'\n", maintainer));
-    array_add(out, build_string("license=('%s')\n", license));
-    array_add(out, build_string("source=('%s')\n", source));
-    array_add(out, build_string("depends=(%s)\n", depends));
-    array_add(out, build_string("makedepends=(%s)\n", makedepends));
-    array_add(out, "sha256sums=()\n");
-    array_add(out, "group=()\n");
-    array_add(out, "uses=()\n");
-    array_add(out, build_string("arch=('%s')\n\n", ARCH));
-    array_add(out, build_string("cd $name-$version\n\n", ""));
+    array_add_free(out, build_string("version='%s'\n", version));
+    array_add_free(out, build_string("url='%s'\n", homepage));
+    array_add_free(out, build_string("description='%s'\n", description));
+    array_add_free(out, build_string("email='%s'\n", email));
+    array_add_free(out, build_string("maintainer='%s'\n", maintainer));
+    array_add_free(out, build_string("license=('%s')\n", license));
+    array_add_free(out, build_string("source=('%s')\n", source));
+    array_add_free(out, build_string("depends=(%s)\n", depends));
+    array_add_free(out, build_string("makedepends=(%s)\n", makedepends));
+    array_add(out, "sha256sums=()\n"
+                   "group=()\n"
+                   "uses=()\n");
+    array_add_free(out, build_string("arch=('%s')\n\n", ARCH));
+    array_add_free(out, build_string("cd $name-$version\n\n", ""));
     const char *buildtype = get_value("build-type");
     if (!buildtype || strlen(buildtype) == 0 || iseq(buildtype, "autotool")) {
-        array_add(out, "setup () {\n    ./configure --prefix=/usr \\\n     --libdir=/usr/lib64/\n}\n\n");
-        array_add(out, "build () {\n    make $jobs\n}\n\n");
-        array_add(out, "package () {\n    make install $jobs\n}\n\n");
+        array_add(out, "setup () {\n"
+                       "    ./configure --prefix=/usr \\\n"
+                       "        --libdir=/usr/lib64/\n"
+                       "}\n"
+                       "\n"
+                       "build () {\n"
+                       "    make $jobs\n"
+                       "}\n"
+                       "\n"
+                       "package () {\n"
+                       "    make install $jobs\n"
+                       "}\n");
     } else if (iseq(buildtype, "cmake")) {
-        array_add(out, "setup () {\n    mkdir build\n    cd build\n    cmake -DCMAKE_INSTALL_PREFIX=/usr \\\n        -DCMAKE_INSTALL_LIBDIR=/usr/lib64 ..\n}\n\n");
-        array_add(out, "build () {\n    cd build\n    make $jobs\n}\n\n");
-        array_add(out, "package () {\n    cd build\n    make install $jobs\n}\n\n");
+        array_add(out, "setup () {\n"
+                       "    cmake -S . -B build \\\n"
+                       "        -DCMAKE_INSTALL_PREFIX=/usr \\\n"
+                       "        -DCMAKE_INSTALL_LIBDIR=/usr/lib64\n"
+                       "}\n"
+                       "\n"
+                       "build () {\n"
+                       "    make -C build $jobs\n"
+                       "}\n"
+                       "\n"
+                       "package () {\n"
+                       "    make -C build install $jobs\n"
+                       "}\n"
+                       "\n");
     } else if (iseq(buildtype, "meson")) {
-        array_add(out, "setup () {\n    meson setup build --prefix=/usr \\\n        --libdir=/usr/lib64/\n        -Ddefault_library=both\n}\n\n");
-        array_add(out, "build () {\n    ninja -C build $jobs\n}\n\n");
-        array_add(out, "package () {\n    ninja -C build install $jobs\n}\n\n");
+        array_add(out, "setup () {\n"
+                       "    meson setup build --prefix=/usr \\\n"
+                       "        --libdir=/usr/lib64/\\\n"
+                       "        -Ddefault_library=both\n"
+                       "}\n"
+                       "\n"
+                       "build () {\n"
+                       "    ninja -C build $jobs\n"
+                       "}\n"
+                       "\n"
+                       "package () {\n"
+                       "    ninja -C build install $jobs\n"
+                       "}\n"
+                       "\n");
     } else {
-        array_add(out, "setup () {\n    :\n}\n\nbuild () {\n    :\n}\n\npackage () {\n    :\n}\n\n");
+        array_add(out, "setup () {\n"
+                       "    :\n"
+                       "}\n"
+                       "\n"
+                       "build () {\n"
+                       "    :\n"
+                       "}\n"
+                       "\n"
+                       "package () {\n"
+                       "    :\n"
+                       "}\n"
+                       "\n");
     }
     size_t len = 0;
     char **parts = array_get(out, &len);
