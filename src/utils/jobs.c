@@ -26,7 +26,7 @@ static void *worker_thread(void *arg) {
         }
         if (j->jobs[i].call((void *) j->jobs[i].ctx, (void *) j->jobs[i].args) > 0) {
             j->failed = true;
-            if(j->fail_stop){
+            if (j->fail_stop) {
                 return NULL;
             }
         }

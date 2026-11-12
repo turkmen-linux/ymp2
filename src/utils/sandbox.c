@@ -123,14 +123,19 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
 }
 
 visible void sandbox_configure_bind(sandbox_handle_t *sandbox, const char *src, const char *target) {
-    array_add(sandbox->binds, build_string("%s %s", src, target));
+    debug("sandbox bind: %s -> %s\n", src, target);
+    char* tmp = build_string("%s %s", src, target);
+    array_add(sandbox->binds, tmp);
+    free(tmp);
 }
 
 visible void sandbox_configure_network(sandbox_handle_t *sandbox, bool enabled) {
+    debug("sandbox net: %d\n", enabled);
     sandbox->network = enabled;
 }
 
 visible void sandbox_unref(sandbox_handle_t *sandbox) {
+    debug("sandbox unref\n");
     free(sandbox->hostname);
     array_unref(sandbox->binds);
     free(sandbox);

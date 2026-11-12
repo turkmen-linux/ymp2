@@ -448,7 +448,7 @@ visible bool quarantine_validate() {
     // Sync if validation sucessfully
     if (!status) {
         j = jobs_new();
-        j->fail_stop = false; // dont stop when one fails
+        j->fail_stop = false;  // dont stop when one fails
         // Iterate through each metadata file
         for (size_t i = 0; metadatas[i]; i++) {
             calculate_leftovers(leftover, basename(metadatas[i]));

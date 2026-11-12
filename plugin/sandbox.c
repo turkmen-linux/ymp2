@@ -9,6 +9,9 @@
 #include <utils/sandbox.h>
 #include <utils/string.h>
 
+#include <sys/types.h>
+#include <sys/wait.h>
+
 static VariableManager *vars;
 
 static int sandbox_fn(char **args) {
@@ -38,12 +41,19 @@ static int sandbox_fn(char **args) {
         sandbox_configure_network(handle, true);
     }
 
-    sandbox_apply(handle);
-    sandbox_unref(handle);
+    pid_t pid = fork();
+    int status = 0;
+    if (pid == 0) {
+        sandbox_apply(handle);
 
-    execvp(args[0], args);
-    perror("execvp");
-    return 1;
+        execvp(args[0], args);
+        perror("execvp");
+        exit(1);
+    } else {
+        waitpid(pid, &status, 0);
+    }
+    sandbox_unref(handle);
+    return status;
 }
 
 visible void plugin_init(Ymp *ymp) {
