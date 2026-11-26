@@ -14,15 +14,15 @@ Follow these steps to compile your source code that uses the **libymp** library:
 1. **Include the libymp Header**:  
    At the beginning of your source file, include the **libymp** header:
    ```c
-   #include <ymp.h>
+   #include <core/ymp.h>
    ```
 
 2. **Compile the Source Code**:  
    Use the following command to compile your source code. Replace `your_source_file.c` with the name of your source file:
    ```bash
-   gcc -o your_program your_source_file.c $(pkg-config --cflags --libs libymp)
+   gcc -o your_program your_source_file.c $(pkg-config --cflags --libs ymp)
    ```
-   Here, `$(pkg-config --cflags --libs libymp)` automatically retrieves the necessary compiler flags and linking options for the **libymp** library.
+   Here, `$(pkg-config --cflags --libs ymp)` automatically retrieves the necessary compiler flags and linking options for the **libymp** library (the pkg-config file is installed as `ymp.pc`).
 
 3. **Run the Compiled Program**:  
    After successful compilation, you can run your program:
@@ -35,19 +35,24 @@ Here’s a complete example of compiling a simple program that uses **libymp**:
 
 - **Source Code (example.c)**:
    ```c
-   #include <stdio.h>
-   #include <ymp.h>
+   #include <core/ymp.h>
 
    int main() {
-       Ymp *ymp = ymp_new();
-       ymp_add(ymp, "print", "Hello from libymp!\n");
-       return ymp_run(ymp);
+       Ymp *ymp = ymp_init();
+       if (ymp == NULL) {
+           return 1;
+       }
+       char *args[] = { "Hello from libymp!", NULL };
+       ymp_add(ymp, "print", args);
+       int status = ymp_run(ymp);
+       ymp_unref(ymp);
+       return status;
    }
    ```
 
 - **Compilation Command**:
    ```bash
-   gcc -o example example.c $(pkg-config --cflags --libs libymp)
+   gcc -o example example.c $(pkg-config --cflags --libs ymp)
    ```
 
 - **Running the Program**:

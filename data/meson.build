@@ -5,6 +5,10 @@ if arch == 'x86_64'
 elif arch == 'aarch64'
     debarch = 'arm64'
 endif
+libdir = get_option('libdir')
+if not libdir.startswith('/')
+    libdir = get_option('prefix') / libdir
+endif
 cfg = {
     'VERSION': meson.project_version(),
     'ARCH': arch,
@@ -12,6 +16,7 @@ cfg = {
     'BUILD_DIR': '/tmp/ymp-build/',
     'DISTRODIR': '/lib/turkmen',
     'PLUGINDIR': get_option('plugindir'),
+    'LIBDIR': libdir,
     'PREFIX': get_option('prefix'),
     'STORAGE': '/var/lib/ymp/',
   }

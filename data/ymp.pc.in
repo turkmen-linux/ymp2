@@ -1,9 +1,9 @@
 prefix=@PREFIX@
-includedir=${prefix}/include
+libdir=@LIBDIR@
+includedir=@PREFIX@/include
 
 Name: Ymp
 Description: Package manager for Turkish
 Version: @VERSION@
-Cflags: -DTURKMEN -I${includedir}/ymp -Dvisible=__attribute__((visibility("default")))
-Libs: -L@PLUGINDIR@ -lymp
-
+Cflags: -I${includedir} -Dvisible=__attribute__((visibility("default")))
+Libs: -L${libdir} -lymp

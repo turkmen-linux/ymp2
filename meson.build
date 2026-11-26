@@ -54,6 +54,10 @@ if get_option('library')
     # Main library
     libymp = library('ymp', srcs, dependencies: deps, c_args: ['-Dinvisible=extern'], link_args: l_args + lib_l_args, install: true)
     executable('ymp-cli', ['src/core/cli.c']+start, c_args: ['-Dymp_main=main'], link_with: libymp, link_args: l_args, install: true)
+    # Install public headers, keeping the include/ subdirectory structure
+    foreach header : run_command('find', 'include', '-type', 'f', '-name', '*.h', check: true).stdout().strip().split('\n')
+        install_data(header, install_dir: get_option('includedir') / header.split('/')[1])
+    endforeach
 else
     # single binary
     executable('ymp-cli', srcs+start, dependencies: deps, c_args: ['-Dymp_main=main', '-Dinvisible=extern'], link_args: l_args + lib_l_args, install: true)
