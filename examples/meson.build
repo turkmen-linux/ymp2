@@ -19,10 +19,11 @@ if get_option('misc-langs')
         depends : [libymp],
         command: ['valac',
             '--pkg', 'ymp',
-            '--vapidir=../include/',
+            '--vapidir='+meson.project_source_root()+'/include',
+            '-X', '-Wl,-rpath,'+meson.current_build_dir()+'/..',
             '-X', '-lymp',
             '-X', '-L'+meson.current_build_dir()+'/../',
-            '-X', '-I../include',
+            '-X', '-I'+meson.project_source_root()+'/include',
             '@INPUT@',
             '--output=@OUTPUT@'
         ]
@@ -33,9 +34,10 @@ if get_option('misc-langs')
         build_by_default: true,
         depends : [libymp],
         command: ['g++',
-            '-I../include',
+            '-I'+meson.project_source_root()+'/include',
+            '-Wl,-rpath,'+meson.current_build_dir()+'/..',
             '@INPUT@',
-            '-L./',
+            '-L'+meson.current_build_dir()+'/../',
             '-lymp',
             '-o', '@OUTPUT@'
         ]
