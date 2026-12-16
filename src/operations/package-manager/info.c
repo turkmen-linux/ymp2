@@ -86,8 +86,10 @@ info_installed:
             continue;
         }
         Package *pi = package_new();
-        if (package_load_from_installed(pi, args[i])) {
-            dump_info(pi);
+        if (pi) {
+            if (package_load_from_installed(pi, args[i])) {
+                dump_info(pi);
+            }
             package_unref(pi);
         }
     }

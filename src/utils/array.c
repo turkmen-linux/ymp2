@@ -37,43 +37,59 @@ visible void array_add(array *arr, const char *value) {
         return;
     }
     pthread_mutex_lock(&arr->lock);
+    if (!value) {
+        pthread_mutex_unlock(&arr->lock);
+        return;
+    }
     // Check if we need to increase capacity
     if (arr->size >= arr->capacity) {
-        arr->capacity += 1024;
-        arr->data = (char **) realloc(arr->data, arr->capacity * sizeof(char *));
-        if (!arr->data) {
-            // Handle memory allocation failure
+        size_t new_capacity = arr->capacity + 1024;
+        char **new_data = (char **) realloc(arr->data, new_capacity * sizeof(char *));
+        if (!new_data) {
             pthread_mutex_unlock(&arr->lock);
             return;
         }
-        // Initialize new slots to NULL
-        for (size_t start = arr->size; start < arr->capacity; start++) {
+        arr->data = new_data;
+        for (size_t start = arr->capacity; start < new_capacity; start++) {
             arr->data[start] = NULL;
         }
+        arr->capacity = new_capacity;
     }
 
     // Add the new value
-    arr->data[arr->size] = strdup(value);
+    char *copy = strdup(value);
+    if (!copy) {
+        pthread_mutex_unlock(&arr->lock);
+        return;
+    }
+    if (arr->data[arr->size] != NULL) {
+        free(arr->data[arr->size]);
+    }
+    arr->data[arr->size] = copy;
     arr->size++;
 
     pthread_mutex_unlock(&arr->lock);
 }
 
 visible void array_set(array *arr, char **new_data) {
+    if (!arr) {
+        return;
+    }
     pthread_mutex_lock(&arr->lock);
-    for (size_t i = 0; i < arr->size; i++) {
+    char **replacement = calloc(arr->capacity, sizeof(char *));
+    if (!replacement) {
+        pthread_mutex_unlock(&arr->lock);
+        return;
+    }
+    for (size_t i = 0; i < arr->capacity; i++) {
         if (arr->data[i]) {
             free(arr->data[i]);
         }
     }
     free(arr->data);
-    arr->data = calloc(arr->capacity, sizeof(char *));
+    arr->data = replacement;
     arr->size = 0;
     arr->removed = 0;
-    size_t start;
-    for (start = 0; start < arr->capacity; start++) {
-        arr->data[start] = NULL;
-    }
     pthread_mutex_unlock(&arr->lock);
     array_adds(arr, new_data);
 }
@@ -93,6 +109,10 @@ visible char *array_get_string(array *arr) {
         start++;
     }
     char *ret = calloc(tot_len + 1, sizeof(char));
+    if (!ret) {
+        pthread_mutex_unlock(&arr->lock);
+        return NULL;
+    }
     start = 0;
     while (start < arr->capacity) {
         if (arr->data[start] != NULL) {
@@ -128,7 +148,11 @@ visible void array_remove(array *arr, const char *item) {
 visible bool array_has(array *arr, const char *name) {
     pthread_mutex_lock(&arr->lock);
     size_t start = 0;
-    while (start < arr->size + arr->removed) {
+    size_t total = arr->size + arr->removed;
+    if (total > arr->capacity) {
+        total = arr->capacity;
+    }
+    while (start < total) {
         if (arr->data[start]) {
             if (strcmp(arr->data[start], name) == 0) {
                 pthread_mutex_unlock(&arr->lock);
@@ -178,74 +202,90 @@ visible void array_uniq(array *arr) {
 }
 
 visible void array_pop(array *arr, size_t index) {
+    if (!arr) {
+        return;
+    }
     pthread_mutex_lock(&arr->lock);
+    if (index >= arr->capacity) {
+        pthread_mutex_unlock(&arr->lock);
+        return;
+    }
     if (arr->data[index] != NULL) {
         free(arr->data[index]);
+        arr->data[index] = NULL;
+        if (arr->size > 0) {
+            arr->size -= 1;
+        }
+        arr->removed += 1;
     }
-    arr->data[index] = NULL;
-    arr->size -= 1;
-    arr->removed += 1;
     pthread_mutex_unlock(&arr->lock);
 }
 
 visible void array_insert(array *arr, const char *value, size_t index) {
+    if (!arr || !value || index >= arr->capacity) {
+        return;
+    }
     pthread_mutex_lock(&arr->lock);
-    if (arr->size >= arr->capacity) {
-        array_add(arr, NULL);
+    char *copy = strdup(value);
+    if (!copy) {
+        pthread_mutex_unlock(&arr->lock);
+        return;
     }
     if (arr->data[index] == NULL) {
-        arr->data[index] = strdup(value);
+        arr->data[index] = copy;
         arr->size++;
         pthread_mutex_unlock(&arr->lock);
         return;
     }
-    char *tmp = arr->data[index];
-    char *tmp2 = NULL;
-    arr->data[index] = strdup(value);
-    size_t start = index + 1;
-    while (start < arr->capacity) {
+    size_t free_slot = arr->capacity;
+    for (size_t start = index + 1; start < arr->capacity; start++) {
         if (arr->data[start] == NULL) {
-            arr->data[start] = tmp;
-            arr->size += 1;
+            free_slot = start;
+            break;
+        }
+    }
+    if (free_slot == arr->capacity) {
+        size_t new_capacity = arr->capacity + 1024;
+        char **new_data = (char **) realloc(arr->data, new_capacity * sizeof(char *));
+        if (!new_data) {
+            free(copy);
             pthread_mutex_unlock(&arr->lock);
             return;
         }
-        tmp2 = arr->data[start];
-        arr->data[start] = tmp;
-        tmp = tmp2;
-        tmp2 = NULL;
-        start++;
+        arr->data = new_data;
+        free_slot = arr->capacity;
+        for (size_t start = arr->capacity; start < new_capacity; start++) {
+            arr->data[start] = NULL;
+        }
+        arr->capacity = new_capacity;
     }
-    arr->size += 1;
+    for (size_t pos = free_slot; pos > index; pos--) {
+        arr->data[pos] = arr->data[pos - 1];
+    }
+    arr->data[index] = copy;
+    arr->size++;
     pthread_mutex_unlock(&arr->lock);
 }
 
 visible void array_sort(array *arr) {
+    if (!arr) {
+        return;
+    }
     pthread_mutex_lock(&arr->lock);
     char **new_data = (char **) calloc(arr->capacity, sizeof(char *));
     if (!new_data) {
         pthread_mutex_unlock(&arr->lock);
         return;
     }
-    size_t start = 0;
-    size_t skip = 0;
+    size_t total = arr->capacity;
     size_t count = 0;
-    while (start < arr->size + arr->removed + 1) {
+    for (size_t start = 0; start < total; start++) {
         if (arr->data[start] == NULL) {
-            start++;
-            skip++;
             continue;
         }
-        new_data[start - skip] = strdup(arr->data[start]);
-        count++;
-        start++;
+        new_data[count++] = arr->data[start];
     }
     csort(new_data, count);
-    for (size_t i = 0; i < arr->size + arr->removed + 1; i++) {
-        if (arr->data[i]) {
-            free(arr->data[i]);
-        }
-    }
     free(arr->data);
     arr->data = new_data;
     arr->size = count;
@@ -262,6 +302,9 @@ visible char **array_get(array *arr, size_t *len) {
 
     // Count the actual number of live (non-NULL) entries
     size_t total = arr->size + arr->removed;
+    if (total > arr->capacity) {
+        total = arr->capacity;
+    }
     size_t count = 0;
     for (size_t i = 0; i < total; i++) {
         if (arr->data[i] != NULL) {
@@ -304,32 +347,32 @@ visible char **array_get(array *arr, size_t *len) {
 }
 
 visible size_t array_length(const array *arr) {
+    if (!arr || arr->removed > arr->size) {
+        return 0;
+    }
     return arr->size - arr->removed;
 }
 
 visible void array_reverse(array *arr) {
+    if (!arr) {
+        return;
+    }
     pthread_mutex_lock(&arr->lock);
     if (arr->size <= 1) {
         pthread_mutex_unlock(&arr->lock);
-        return; /* No need to reverse if size is 0 or 1 */
+        return;
     }
-
     size_t start = 0;
     size_t tot = arr->size + arr->removed;
-    while (start < tot / 2) {
-        /* Swap elements at start and end indices */
-        const char *temp = arr->data[start];
-        const char *temp2 = arr->data[tot - start - 1];
-        if (temp2 != NULL) {
-            arr->data[start] = strdup(temp2);
-        }
-        if (temp != NULL) {
-            arr->data[tot - start - 1] = strdup(temp);
-        } else {
-            arr->data[tot - start - 1] = NULL;
-        }
-
-        /* Move towards the center */
+    if (tot > arr->capacity) {
+        tot = arr->capacity;
+    }
+    size_t end = tot;
+    while (start + 1 < end) {
+        end--;
+        char *temp = arr->data[start];
+        arr->data[start] = arr->data[end];
+        arr->data[end] = temp;
         start++;
     }
     pthread_mutex_unlock(&arr->lock);
@@ -341,7 +384,7 @@ visible void array_unref(array *arr) {
     }
 
     // Free each string in the array
-    for (size_t i = 0; i < arr->size; i++) {
+    for (size_t i = 0; i < arr->capacity; i++) {
         if (arr->data[i]) {
             free(arr->data[i]);  // Free each string
         }
@@ -361,14 +404,18 @@ visible void array_clear(array *arr) {
     if (arr == NULL) {
         return;  // Nothing to free
     }
+    char **new_data = (char **) calloc(1024, sizeof(char *));
+    if (!new_data) {
+        return;
+    }
     // Free each string in the array
-    for (size_t i = 0; i < arr->size; i++) {
+    for (size_t i = 0; i < arr->capacity; i++) {
         if (arr->data[i]) {
             free(arr->data[i]);  // Free each string
         }
     }
     free(arr->data);
-    arr->data = (char **) calloc(1024, sizeof(char *));
+    arr->data = new_data;
     arr->size = 0;
     arr->capacity = 1024;
     arr->removed = 0;

@@ -25,10 +25,11 @@ static int quarantine_validate_metadata(const char *name) {
 
     char *metadata_path = build_string("%s/%s/quarantine/metadata/%s.yaml", destdir, STORAGE, name);
     char *metadata = readfile(metadata_path);
-    char *data = yaml_get_area(metadata, "ymp");
+    char *data = metadata ? yaml_get_area(metadata, "ymp") : NULL;
     if (!data) {
         warning(_("Invalid metadata for: %s\n"), metadata_path);
         status = 1;
+        free(metadata_path);
         free(metadata);
         return status;
     }
@@ -52,8 +53,8 @@ static int quarantine_validate_metadata(const char *name) {
         if (strcmp(get_value("allow-unsafe"), "true") != 0) {
             status = 1;
         }
-        free(unsafe);
     }
+    free(unsafe);
     // cleanup memory
     free(area_data);
     free(data);
@@ -97,8 +98,9 @@ static int quarantine_validate_files(const char *name) {
     // Read each line from the files
     while (fgets(line, sizeof(line), files)) {
         // Trim newline characters from the end of the line
-        while (line[strlen(line) - 1] == '\n') {
-            line[strlen(line) - 1] = '\0';
+        size_t line_len = strlen(line);
+        while (line_len > 0 && line[line_len - 1] == '\n') {
+            line[--line_len] = '\0';
         }
 
         // Check if the line is valid (length should be greater than 40)
@@ -123,8 +125,11 @@ static int quarantine_validate_files(const char *name) {
         } else {
             // Calculate the SHA1 hash of the actual file
             char *actual_sha1 = calculate_sha1(actual_file);
-            // Compare the calculated hash with the expected hash
-            status = strncmp(actual_sha1, line, 40);
+            if (!actual_sha1) {
+                status = 1;
+            } else if (strncmp(actual_sha1, line, 40) != 0) {
+                status = 1;
+            }
             free(actual_sha1);
         }
 
@@ -177,13 +182,17 @@ static int quarantine_validate_links(const char *name) {
     // Read each line from the files
     while (fgets(line, sizeof(line), links)) {
         // Trim newline characters from the end of the line
-        while (line[strlen(line) - 1] == '\n') {
-            line[strlen(line) - 1] = '\0';
+        size_t line_len = strlen(line);
+        while (line_len > 0 && line[line_len - 1] == '\n') {
+            line[--line_len] = '\0';
         }
         // calcuate offset of link - path seperator
         size_t offset = 0;
         while (line[offset] && line[offset] != ' ') {
             offset++;
+        }
+        if (line[offset] == '\0') {
+            continue;
         }
         memset(actual_link, 0, sizeof(actual_link));
         memset(link_target, 0, sizeof(link_target));
@@ -191,13 +200,18 @@ static int quarantine_validate_links(const char *name) {
         line[offset] = '\0';
         // Build actual_link
         snprintf(actual_link, sizeof(actual_link), "%s%s", rootfs_path, line);
-        ssize_t rc = readlink(actual_link, link_target, PATH_MAX);
+        ssize_t rc = readlink(actual_link, link_target, sizeof(link_target) - 1);
         if (rc < 0) {
             warning(_("Error reading symlink: %s\n"), actual_link);
             perror(link_target);
             status = 1;
             goto free_quarantine_validate_links;
         }
+        if ((size_t) rc >= sizeof(link_target)) {
+            status = 1;
+            goto free_quarantine_validate_links;
+        }
+        link_target[rc] = '\0';
         debug("Validate link: %s => %s %s\n", line, link_target, line + offset + 1);
         // check links are same
         status = strcmp(link_target, line + offset + 1);
@@ -254,8 +268,12 @@ visible int quarantine_sync(const char *name) {
     // Read each line from the files
     while (fgets(line, sizeof(line), files)) {
         // Trim newline characters from the end of the line
-        while (line[strlen(line) - 1] == '\n') {
-            line[strlen(line) - 1] = '\0';
+        size_t line_len = strlen(line);
+        while (line_len > 0 && line[line_len - 1] == '\n') {
+            line[--line_len] = '\0';
+        }
+        if (strlen(line) <= 40) {
+            continue;
         }
         line[40] = '/';
         // Build source & target path
@@ -264,8 +282,8 @@ visible int quarantine_sync(const char *name) {
         debug("file: %s -> %s\n", source, target);
         // create parent directory if not exists
         snprintf(tmp, sizeof(tmp), "%s", target);
-        (void) dirname(tmp);
-        create_dir(tmp);
+        char *parent = dirname(tmp);
+        create_dir(parent);
         // move file
         int stat = !move_file(source, target);
         // set permission
@@ -285,21 +303,25 @@ visible int quarantine_sync(const char *name) {
     // Read each line from the links
     while (fgets(line, sizeof(line), links)) {
         // Trim newline characters from the end of the line
-        while (line[strlen(line) - 1] == '\n') {
-            line[strlen(line) - 1] = '\0';
+        size_t line_len = strlen(line);
+        while (line_len > 0 && line[line_len - 1] == '\n') {
+            line[--line_len] = '\0';
         }
         // calcuate offset of link - path seperator
         size_t offset = 0;
         while (line[offset] && line[offset] != ' ') {
             offset++;
         }
+        if (line[offset] == '\0') {
+            continue;
+        }
         line[offset] = '\0';
         snprintf(target, sizeof(target), "%s/%s", destdir, line);
         debug("file: %s -> %s\n", line + offset + 1, target);
         // create parent directory if not exists
         snprintf(tmp, sizeof(tmp), "%s", target);
-        (void) dirname(tmp);
-        create_dir(tmp);
+        char *parent = dirname(tmp);
+        create_dir(parent);
         // create symlink
         if (issymlink(target)) {
             unlink(target);
@@ -399,8 +421,15 @@ static void calculate_leftovers(array *arr, const char *name) {
         fclose(flinks_new);
     }
     // add leftovers
-    size_t len;
-    array_adds(arr, array_get(list, &len));
+    size_t len = 0;
+    char **items = array_get(list, &len);
+    if (items) {
+        array_adds(arr, items);
+        for (size_t i = 0; i < len; i++) {
+            free(items[i]);
+        }
+        free(items);
+    }
     // free memory
     free(files);
     free(links);
@@ -420,6 +449,10 @@ visible bool quarantine_validate() {
 
     // Find all metadata files in the directory
     char **metadatas = find(metadata);
+    if (!metadatas) {
+        free(metadata);
+        return true;
+    }
 
     // Create a new job queue
     jobs *j = jobs_new();

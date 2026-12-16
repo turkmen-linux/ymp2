@@ -182,6 +182,8 @@ visible char *getoutput_unshare(char *argv[], int flags) {
     pid_t pid = fork();
     if (pid == -1) {
         perror("fork");
+        close(pipefd[0]);
+        close(pipefd[1]);
         return NULL;
     }
     bool nosandbox = get_bool("no-sandbox");
@@ -202,7 +204,7 @@ visible char *getoutput_unshare(char *argv[], int flags) {
 
         // If execvp returns, it must have failed
         perror("execvp");
-        exit(EXIT_FAILURE);
+        _exit(EXIT_FAILURE);
     } else {  // Parent process
         // Close the write end of the pipe
         close(pipefd[1]);
@@ -213,7 +215,10 @@ visible char *getoutput_unshare(char *argv[], int flags) {
         ret = calloc(bufsize, sizeof(char));
         if (!ret) {
             perror("Memory allocation error");
-            return "";
+            close(pipefd[0]);
+            int status;
+            wait(&status);
+            return NULL;
         }
 
         size_t total_read = 0;
@@ -232,7 +237,7 @@ visible char *getoutput_unshare(char *argv[], int flags) {
                     close(pipefd[0]);
                     int status;
                     wait(&status);
-                    return "";
+                    return NULL;
                 }
                 ret = tmp;
             }
@@ -296,8 +301,12 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
 
     // Create destination file directory
     char *dir = strdup(destFile);
-    dirname(dir);
-    create_dir(dir);
+    if (!dir) {
+        close(source);
+        return false;
+    }
+    char *parent = dirname(dir);
+    create_dir(parent);
     free(dir);
 
     // Open the destination file in write-only mode, create it if it doesn't exist

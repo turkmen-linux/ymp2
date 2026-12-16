@@ -57,12 +57,18 @@ static int remove_package(Package *pi) {
     char line[PATH_MAX + 41];              // line buffer
     char tmp[PATH_MAX + strlen(destdir)];  // temporary buffer
     int status = 0;
+    size_t len = 0;
+    char **items = NULL;
 
     // Read each line from the files
     while (fgets(line, sizeof(line), files)) {
         // remove line newline char
-        for (size_t i = strlen(line) - 1; line[i] == '\n'; i--) {
-            line[i] = '\0';
+        size_t line_len = strlen(line);
+        while (line_len > 0 && line[line_len - 1] == '\n') {
+            line[--line_len] = '\0';
+        }
+        if (strlen(line) <= 40) {
+            continue;
         }
         // remove files
         line[40] = '/';
@@ -71,17 +77,22 @@ static int remove_package(Package *pi) {
         if (!isfile(tmp)) {
             continue;
         }
-        array_add(arr, strdup(tmp));
+        array_add(arr, tmp);
     }
     // Read each line from the links
     while (fgets(line, sizeof(line), links)) {
         // remove line newline char
-        for (size_t i = strlen(line) - 1; line[i] == '\n'; i--) {
-            line[i] = '\0';
+        size_t line_len = strlen(line);
+        while (line_len > 0 && line[line_len - 1] == '\n') {
+            line[--line_len] = '\0';
         }
         // calculate offset
         size_t offset = 0;
-        for (offset = 0; line[offset] == ' '; offset++) {
+        while (line[offset] && line[offset] != ' ') {
+            offset++;
+        }
+        if (line[offset] == '\0') {
+            continue;
         }
         // remove links
         line[offset] = '/';
@@ -90,10 +101,9 @@ static int remove_package(Package *pi) {
         if (!issymlink(tmp)) {
             continue;
         }
-        array_add(arr, strdup(tmp));
+        array_add(arr, tmp);
     }
-    size_t len = 0;
-    char **items = array_get(arr, &len);
+    items = array_get(arr, &len);
     for (size_t i = 0; i < len; i++) {
         if (unlink(items[i]) < 0) {
             char *err = build_string("Failed to remove %s", items[i]);
@@ -117,6 +127,12 @@ static int remove_package(Package *pi) {
         perror("Failed to remove metadata");
     }
 free_remove_package:
+    if (items) {
+        for (size_t i = 0; i < len; i++) {
+            free(items[i]);
+        }
+        free(items);
+    }
     array_unref(arr);
     fclose(files);
     fclose(links);
@@ -127,19 +143,22 @@ free_remove_package:
 }
 
 static int remove_main(char **args) {
-    jobs *j = jobs_new();
-    for (size_t r = 0; args[r]; r++) {
-        Package **pkgs = resolve_reverse_dependency(args[r]);
-        for (size_t i = 0; pkgs[i]; i++) {
-            jobs_add(j, (callback) remove_package, (void *) pkgs[i], NULL);
-        }
-    }
     int status = 0;
-    jobs_run(j);
-    if (j->failed) {
-        status = 1;
+    for (size_t r = 0; args[r]; r++) {
+        jobs *j = jobs_new();
+        Package **pkgs = resolve_reverse_dependency(args[r]);
+        if (pkgs) {
+            for (size_t i = 0; pkgs[i]; i++) {
+                jobs_add(j, (callback) remove_package, (void *) pkgs[i], NULL);
+            }
+        }
+        jobs_run(j);
+        if (j->failed) {
+            status = 1;
+        }
+        jobs_unref(j);
+        resolve_end(NULL);
     }
-    jobs_unref(j);
     return status;
 }
 

@@ -28,6 +28,9 @@ visible Archive *archive_new() {
 }
 
 visible void archive_unref(Archive *data) {
+    if (!data) {
+        return;
+    }
     array_unref(data->errors);
     array_unref(data->a);
     free(data->archive_path);
@@ -63,6 +66,9 @@ static void archive_load_archive(Archive *data) {
         data->archive = NULL;
     }
     data->archive = archive_read_new();
+    if (!data->archive) {
+        return;
+    }
     archive_read_support_filter_all(data->archive);
     archive_read_support_format_all(data->archive);
     if (archive_read_open_filename(data->archive, data->archive_path, 10240) != ARCHIVE_OK) {
@@ -87,6 +93,9 @@ visible bool archive_is_archive(Archive *data, const char *path) {
         data->archive = NULL;
     }
     data->archive = archive_read_new();
+    if (!data->archive) {
+        return false;
+    }
     archive_read_support_filter_all(data->archive);
     archive_read_support_format_all(data->archive);
     int result = archive_read_open_filename(data->archive, path, 10240);
@@ -98,7 +107,13 @@ visible bool archive_is_archive(Archive *data, const char *path) {
 
 visible char **archive_list_files(Archive *data, size_t *len) {
     debug("list archive files\n");
+    if (!data) {
+        return NULL;
+    }
     archive_load_archive(data);
+    if (!data->archive) {
+        return NULL;
+    }
     struct archive_entry *entry;
     while (archive_read_next_header(data->archive, &entry) == ARCHIVE_OK) {
         array_add(data->a, archive_entry_pathname(entry));
@@ -131,13 +146,15 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
     if (!data->archive) {
         return;
     }
+    if (data->target_path == NULL) {
+        error_add("Archive target path is not set");
+        error(3);
+        return;
+    }
     struct archive_entry *entry;
     while (archive_read_next_header(data->archive, &entry) == ARCHIVE_OK) {
         const char *entry_path = archive_entry_pathname(entry);
         char *target_file = NULL;
-        if (data->target_path == NULL) {
-            error(3);
-        }
         if (strlen(entry_path) == 0) {
             continue;
         } else if (strcmp(entry_path, path) != 0 && !all) {
@@ -158,9 +175,9 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
             continue;
         }
         char *dir = strdup(target_file);
-        dirname(dir);
-        if (!isdir(dir)) {
-            create_dir(dir);
+        char *parent = dirname(dir);
+        if (!isdir(parent)) {
+            create_dir(parent);
         }
         free(dir);
         if (issymlink(target_file) || isfile(target_file)) {
@@ -183,6 +200,8 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
                 free(target_file);
                 continue;
             }
+            free(target_file);
+            continue;
         } else if (S_ISREG(mode)) {
             FILE *file = fopen(target_file, "wb");
             if (file == NULL) {
@@ -224,12 +243,18 @@ visible void archive_extract(Archive *data, const char *path) {
 
 visible char *archive_readfile(Archive *data, const char *file_path) {
     debug("archive read file: %s\n", file_path);
+    if (!data || !file_path) {
+        return NULL;
+    }
     archive_load_archive(data);
+    if (!data->archive) {
+        return NULL;
+    }
     struct archive_entry *entry;
     char *ret = NULL;
     while (archive_read_next_header(data->archive, &entry) == ARCHIVE_OK) {
         const char *entry_path = archive_entry_pathname(entry);
-        if (strcmp(entry_path, file_path) != 0)
+        if (!entry_path || strcmp(entry_path, file_path) != 0)
             continue;
         size_t size = archive_entry_size(entry);
         ret = (char *) calloc(1, size + 1);
@@ -237,6 +262,7 @@ visible char *archive_readfile(Archive *data, const char *file_path) {
             char *error_msg = build_string("Memory allocation failed");
             error_add(error_msg);
             free(error_msg);
+            break;
         }
         ssize_t bytes_read = archive_read_data(data->archive, ret, size);
         if (bytes_read < 0) {

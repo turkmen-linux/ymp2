@@ -42,11 +42,17 @@ static void serve_file(int client_fd, FILE *file, size_t fsize, size_t start, si
     }
     // send size
     char *msg = build_string("Content-Length: %ld\n\n", fsize);
+    if (!msg) {
+        free(buffer);
+        return;
+    }
     if (fcntl(client_fd, F_GETFD) < 0) {
+        free(msg);
         free(buffer);
         return;
     }
     if (swrite(client_fd, msg) < 0) {
+        free(msg);
         free(buffer);
         return;
     }
@@ -89,7 +95,13 @@ static void list_directory(int client_fd, const char *dir_path, const char *serv
 
     // Start HTML response
     char *msg = build_string("<html>%s<body><h1>Directory Listing for /%s</h1><ul>\n", head, dir_path + strlen(serve));
+    if (!msg) {
+        closedir(dir);
+        return;
+    }
     if (swrite(client_fd, msg) < 0) {
+        free(msg);
+        closedir(dir);
         return;
     }
     free(msg);
@@ -112,7 +124,13 @@ static void list_directory(int client_fd, const char *dir_path, const char *serv
         }
         char *msg = build_string("<br>%s<a href=\"%s\">%s</a></li>\n", em, file_link + skip, entry->d_name);
         free(file_link);
+        if (!msg) {
+            closedir(dir);
+            return;
+        }
         if (swrite(client_fd, msg) < 0) {
+            free(msg);
+            closedir(dir);
             return;
         }
         free(msg);
@@ -120,7 +138,13 @@ static void list_directory(int client_fd, const char *dir_path, const char *serv
 
     // Close the unordered list and HTML tags
     msg = strdup("</ul></body></html>\n");
+    if (!msg) {
+        closedir(dir);
+        return;
+    }
     if (swrite(client_fd, msg) < 0) {
+        free(msg);
+        closedir(dir);
         return;
     }
     free(msg);
@@ -136,11 +160,19 @@ static void *handle_client(void *arg) {
     memset(buffer, 0, sizeof(buffer));
     // Read the request from the client
     char *res;
-    char *path = "/";
+    char *path = strdup("/");
     char *serve_path = realpath(serve, NULL);
+    if (!serve_path || !path) {
+        free(path);
+        free(serve_path);
+        close(client_fd);
+        return NULL;
+    }
     int bytes_read = read(client_fd, buffer, sizeof(buffer) - 1);
     if (bytes_read < 0) {
         print(_("Failed to read from client"));
+        free(path);
+        free(serve_path);
         close(client_fd);
         return NULL;
     }
@@ -153,6 +185,7 @@ static void *handle_client(void *arg) {
         debug("fd: %d line: %ld data: %s\n", client_fd, i, lines[i]);
         // fetch get request url
         if (strncmp(lines[i], "GET ", 4) == 0) {
+            free(path);
             path = strdup(lines[i] + 4);
             if (!path) {
                 break;
@@ -167,23 +200,18 @@ static void *handle_client(void *arg) {
         }
         if (strncmp(lines[i], "Range: bytes=", 13) == 0) {
             char *range_str = lines[i] + 13;
-            int k;
-            // find - char
-            for (k = 0; range_str[k] != '-'; k++) {
-            }
-            // start bits
-            if (k >= 0) {
-                range_str[k] = '\0';
-                r.start = atoi(range_str);
-                range_str += k + 1;
-            }
-            // end bits
-            if (strlen(range_str) > 0) {
-                r.end = atoi(range_str);
+            char *dash = strchr(range_str, '-');
+            if (dash) {
+                *dash = '\0';
+                r.start = (size_t) strtoul(range_str, NULL, 10);
+                if (dash[1]) {
+                    r.end = (size_t) strtoul(dash + 1, NULL, 10);
+                }
             }
         }
         free(lines[i]);
     }
+    free(lines);
     // build requested path
     char *tmp = build_string("%s/%s", serve_path, path);
     free(path);
@@ -197,10 +225,9 @@ static void *handle_client(void *arg) {
     path = tmp;
     if (path == NULL) {
         res = "HTTP/1.1 404 Not Found\n";
-        info("404 not found: %s\n", path);
+        info("404 not found\n");
         goto write_response;
     }
-    free(lines);
     // check path is valid
     info(_("GET: %s\n"), path);
     if (isfile(path)) {
@@ -274,10 +301,12 @@ static int httpd(char **args) {
     }
     if (bind(fd, (struct sockaddr *) &addr, sizeof(struct sockaddr_in)) < 0) {
         print(_("Error binding socket\n"));
+        close(fd);
         return 1;
     }
     if ((listen(fd, 3)) < 0) {
         print(_("Listen failed...\n"));
+        close(fd);
         return 1;
     }
     info(_("Server listening %s:%d\n"), server_address, port);
@@ -292,6 +321,7 @@ static int httpd(char **args) {
         pthread_t th;
         if (pthread_create(&th, NULL, handle_client, pclient) != 0) {
             perror("Failed to create thread");
+            close(client_fd);
             free(pclient);
             continue;
         }

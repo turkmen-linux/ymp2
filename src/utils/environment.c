@@ -7,17 +7,21 @@
 extern char **environ;
 static char **environ_save;
 visible void clear_env() {
-    char *path = strdup(getenv("PATH"));
-    int len = 0;
-    while (environ[len]) {
-        len++;
-        environ[len] = NULL;
-    }
-    setenv("PATH", path, 1);
+    const char *old_path = getenv("PATH");
+    char *path = old_path ? strdup(old_path) : NULL;
+    clearenv();
+    setenv("PATH", path ? path : "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
     free(path);
 }
 
 visible void save_env() {
+    if (environ_save) {
+        for (size_t i = 0; environ_save[i]; i++) {
+            free(environ_save[i]);
+        }
+        free(environ_save);
+        environ_save = NULL;
+    }
     int len = 0;
     while (environ[len]) {
         len++;
@@ -36,6 +40,8 @@ visible void save_env() {
 }
 
 visible void restore_env() {
-    clear_env();
-    environ = environ_save;
+    if (environ_save) {
+        environ = environ_save;
+        environ_save = NULL;
+    }
 }

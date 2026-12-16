@@ -34,6 +34,7 @@ static int key_remove(char **args) {
         } else {
             warning(_("Key not found: %s\n"), args[i]);
         }
+        free(dest);
     }
     return status;
 }
@@ -47,8 +48,8 @@ static int key_list(char **args) {
         if (endswith(keys[i], ".gpg")) {
             keys[i][strlen(keys[i]) - 4] = '\0';
             print("%s\n", keys[i]);
-            free(keys[i]);
         }
+        free(keys[i]);
     }
     free(keys);
     free(dest);

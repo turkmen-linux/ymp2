@@ -12,8 +12,14 @@
 
 visible bool yaml_has_area(const char *data, const char *path) {
     debug("%s\n", path);
+    if (!data || !path) {
+        return false;
+    }
     char line[MAX_LINE_LENGTH];
     FILE *stream = fmemopen((void *) data, strlen(data), "r");
+    if (!stream) {
+        return false;
+    }
     while (fgets(line, sizeof(line), stream)) {
         if (strncmp(line, path, strlen(path)) == 0 && line[strlen(path)] == ':') {
             fclose(stream);
@@ -26,15 +32,20 @@ visible bool yaml_has_area(const char *data, const char *path) {
 
 visible char *yaml_get_area(const char *data, const char *path) {
     debug("%s\n", path);
+    if (!data || !path) {
+        return NULL;
+    }
     char line[MAX_LINE_LENGTH];
     bool in_area = false;
     size_t area_data_size = strlen(data) + 1;
-    char area_data[area_data_size];
-
-    area_data[0] = '\0';
+    char *area_data = calloc(area_data_size, sizeof(char));
+    if (!area_data) {
+        return NULL;
+    }
 
     FILE *stream = fmemopen((void *) data, strlen(data), "r");
     if (!stream) {
+        free(area_data);
         return NULL;  // Check for stream creation failure
     }
 
@@ -62,13 +73,17 @@ visible char *yaml_get_area(const char *data, const char *path) {
     }
     fclose(stream);
 
-    // Trim the area_data and return a duplicate
-    char *area = strdup(trim(area_data));
+    // Trim the area_data
+    char *area = trim(area_data);
+    free(area_data);
     return area;
 }
 
 visible char *yaml_get_value(const char *data, const char *name) {
     debug("%s\n", name);
+    if (!data || !name) {
+        return NULL;
+    }
     char line[MAX_LINE_LENGTH];
     bool in_value = false;
     char value[MAX_LINE_LENGTH];
@@ -94,8 +109,17 @@ visible char *yaml_get_value(const char *data, const char *name) {
 
 visible char **yaml_get_array(const char *data, const char *name, int *count) {
     debug("%s\n", name);
+    if (count) {
+        *count = 0;
+    }
+    if (!data || !name) {
+        return NULL;
+    }
     char line[MAX_LINE_LENGTH];
     array *a = array_new();
+    if (!a) {
+        return NULL;
+    }
 
     char *area_data = yaml_get_area(data, name);
     if (!area_data) {
@@ -103,11 +127,22 @@ visible char **yaml_get_array(const char *data, const char *name, int *count) {
         return NULL;
     }
     FILE *stream = fmemopen(area_data, strlen(area_data), "r");
+    if (!stream) {
+        free(area_data);
+        array_unref(a);
+        return NULL;
+    }
     while (fgets(line, sizeof(line), stream)) {
         if (line[0] == '-') {
-            char *tmp = strip(line + 2);
-            array_add(a, tmp);
-            free(tmp);
+            const char *item = line + 1;
+            if (*item == ' ') {
+                item++;
+            }
+            char *tmp = strip(item);
+            if (tmp) {
+                array_add(a, tmp);
+                free(tmp);
+            }
         }
     }
     fclose(stream);
@@ -124,18 +159,36 @@ visible char **yaml_get_array(const char *data, const char *name, int *count) {
 // Function to get the area list
 visible char **yaml_get_area_list(const char *fdata, const char *path, int *area_count) {
     debug("%s\n", path);
+    if (area_count) {
+        *area_count = 0;
+    }
+    if (!fdata || !path || !area_count) {
+        return NULL;
+    }
     int max = 32;
-    char **ret = calloc(max, sizeof(char *));
+    char **ret = calloc((size_t) max, sizeof(char *));
+    if (!ret) {
+        return NULL;
+    }
 
     array *area = array_new();
+    if (!area) {
+        free(ret);
+        return NULL;
+    }
     char line[MAX_LINE_LENGTH];
     bool e = false;
-    *area_count = 0;
 
     FILE *stream = fmemopen((void *) fdata, strlen(fdata), "r");
+    if (!stream) {
+        array_unref(area);
+        free(ret);
+        return NULL;
+    }
     while (fgets(line, sizeof(line), stream)) {
-        while (line[strlen(line) - 1] == '\n') {
-            line[strlen(line) - 1] = '\0';
+        size_t line_len = strlen(line);
+        while (line_len > 0 && line[line_len - 1] == '\n') {
+            line[--line_len] = '\0';
         }
         if (e) {
             if (strlen(line) == 0) {
@@ -146,15 +199,14 @@ visible char **yaml_get_area_list(const char *fdata, const char *path, int *area
                 // Check if we need to resize the array
                 if (*area_count >= max) {
                     max += 32;  // Increase size by 32
-                    char **tmp = realloc(ret, max * sizeof(char *));
-                    if (tmp) {
-                        ret = tmp;
-                    }
-                    if (ret == NULL) {
+                    char **tmp = realloc(ret, (size_t) max * sizeof(char *));
+                    if (!tmp) {
                         print(_("Memory allocation failed.\n"));
                         array_unref(area);
+                        fclose(stream);
                         return NULL;
                     }
+                    ret = tmp;
                 }
                 ret[*area_count] = trim(array_get_string(area));
                 (*area_count)++;
@@ -176,16 +228,19 @@ visible char **yaml_get_area_list(const char *fdata, const char *path, int *area
         }
     }
 
+    fclose(stream);
     // Flush memory for last item
     if (e) {
         // Check if we need to resize the array
         if (*area_count >= max) {
             max += 32;  // Increase size by 32
-            ret = realloc(ret, max * sizeof(char *));
-            if (ret == NULL) {
+            char **tmp = realloc(ret, (size_t) max * sizeof(char *));
+            if (!tmp) {
                 print(_("Memory allocation failed.\n"));
+                array_unref(area);
                 return NULL;
             }
+            ret = tmp;
         }
         ret[*area_count] = trim(array_get_string(area));
         (*area_count)++;

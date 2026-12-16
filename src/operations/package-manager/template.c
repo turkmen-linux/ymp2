@@ -30,19 +30,20 @@ static char *gitconfig_value(const char *variable) {
         char *data = readfile(gitconfig);
         if (data) {
             char **lines = split(data, "\n");
-            for (size_t i = 0; lines[i]; i++) {
+            for (size_t i = 0; lines && lines[i]; i++) {
                 if (strstr(lines[i], variable) && strstr(lines[i], "=")) {
                     char **parts = split(lines[i], "=");
-                    if (parts[1]) {
+                    if (parts && parts[1]) {
                         char *t = trim(parts[1]);
                         free(ret);
                         ret = t;
                     }
-                    for (size_t j = 0; parts[j]; j++) {
-                        free(parts[j]);
+                    if (parts) {
+                        for (size_t j = 0; parts[j]; j++) {
+                            free(parts[j]);
+                        }
+                        free(parts);
                     }
-                    free(parts);
-                    break;
                 }
                 free(lines[i]);
             }

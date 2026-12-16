@@ -164,8 +164,12 @@ visible bool deb_extract(const char *package, const char *target) {
                     archive_unref(inner);
                 }
                 free(path);
-                status = false;
-                break;
+                free(files[i]);
+                for (size_t k = i + 1; files[k]; k++) {
+                    free(files[k]);
+                }
+                free(files);
+                return false;
             }
             char *inner_target = is_control ? build_string("%s/DEBIAN", target) : strdup(target);
             create_dir(inner_target);
@@ -531,8 +535,10 @@ static array *debian_packagename_fix(array *names) {
     } else {
         char *res = readfile(":/debian-names.yaml");
         if (res && strlen(res) > 0) {
-            data = strdup(res);
+            data = res;
             own_data = true;
+        } else {
+            free(res);
         }
     }
     char *area = NULL;
@@ -608,6 +614,9 @@ visible bool create_debian_metadata(const char *path) {
             continue;
         }
         char *var_raw = calloc(1, (size_t) (colon - lines[i]) + 1);
+        if (!var_raw) {
+            continue;
+        }
         memcpy(var_raw, lines[i], (size_t) (colon - lines[i]));
         char *var = strip(var_raw);
         free(var_raw);

@@ -50,8 +50,17 @@ visible bool gpg_add_key(const char *path, const char *name) {
     create_dir(gpgdir);
     chmod(gpgdir, 0700);
     char *path_copy = strdup(path);
+    if (!path_copy) {
+        free(gpgdir);
+        return false;
+    }
     char *base = basename(path_copy);
     char *target = build_string("%s/%s", gpgdir, base);
+    if (!target) {
+        free(path_copy);
+        free(gpgdir);
+        return false;
+    }
     bool status = copy_file(path, target);
     if (status) {
         char *args[] = { "gpg", "--dearmor", target, NULL };

@@ -109,6 +109,9 @@ static Ymp *y;
 
 static int brainfuck_op(void *args) {
     char *code = readfile(((char **) args)[0]);
+    if (!code) {
+        return 1;
+    }
     if (iseq(variable_get_value(y->variables, "compile"), "true")) {
         bf_compile(code);
     } else {

@@ -46,14 +46,25 @@ static int install_cb(Package *p, int num) {
     return 0;
 }
 
+static int install_local_cb(Package *p, int num) {
+    int status = install_cb(p, num);
+    package_unref(p);
+    return status;
+}
+
 static array *scheduled = NULL;
 
 static void install_schedule(char *name, jobs *download_jobs, jobs *install_jobs) {
     if (isfile(name)) {
         Package *p = package_new();
-        package_load_from_file(p, name);
-        jobs_add(install_jobs, (callback) install_cb, p, (void *) 1);
-        for (size_t i = 0; p->dependencies[i]; i++) {
+        if (!p || !package_load_from_file(p, name)) {
+            if (p) {
+                package_unref(p);
+            }
+            return;
+        }
+        jobs_add(install_jobs, (callback) install_local_cb, p, (void *) 1);
+        for (size_t i = 0; p->dependencies && p->dependencies[i]; i++) {
             install_schedule(p->dependencies[i], download_jobs, install_jobs);
         }
         return;
@@ -92,6 +103,8 @@ static int install_main(char **args) {
             }
         }
         if (!has_local) {
+            array_unref(scheduled);
+            scheduled = NULL;
             return 2;
         }
     }

@@ -44,7 +44,9 @@ static int pkgconf_check() {
             if (files[j][0] == '.') {
                 continue;
             }
-            files[j][strlen(files[j]) - 3] = '\0';
+            if (strlen(files[j]) > 3) {
+                files[j][strlen(files[j]) - 3] = '\0';
+            }
             jobs_add(job, (callback) pkgconf_callback, files[j], NULL);
         }
         jobs_run(job);

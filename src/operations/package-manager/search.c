@@ -20,9 +20,10 @@ static int search_package(const char *arg, Repository **repos) {
             if (get_bool("source") && !repos[i]->packages[j]->is_source) {
                 continue;
             }
-            const char *name = repos[i]->packages[j]->name;
+            const char *name = repos[i]->packages[j]->name ? repos[i]->packages[j]->name : "";
             char *desc = yaml_get_value(repos[i]->packages[j]->metadata, "description");
-            if (strstr(name, arg) != NULL || strstr(desc, arg) != NULL) {
+            const char *desc_text = desc ? desc : "";
+            if (strstr(name, arg) != NULL || strstr(desc_text, arg) != NULL) {
                 char *arg_green = NULL;
                 const char *isc = "bin";
                 if (repos[i]->packages[j]->is_source) {
@@ -34,7 +35,7 @@ static int search_package(const char *arg, Repository **repos) {
                     arg_green = build_string("%s", arg);
                 }
 
-                char *desc_colorized = str_replace(desc, arg, arg_green);
+                char *desc_colorized = str_replace(desc_text, arg, arg_green);
                 char *name_colorized = str_replace(name, arg, arg_green);
                 print("%s::%s::%s: %s\n", repos[i]->name, isc, name_colorized, desc_colorized);
                 free(desc_colorized);
@@ -63,7 +64,7 @@ static int file_search(const char *arg) {
         }
         char **lines = split(data, "\n");
         for (size_t j = 0; lines[j]; j++) {
-            if (strstr(lines[j] + 40, arg)) {
+            if (strlen(lines[j]) > 40 && strstr(lines[j] + 40, arg)) {
                 print("%s %s\n", files[i], lines[j] + 40);
                 status = 0;
             }

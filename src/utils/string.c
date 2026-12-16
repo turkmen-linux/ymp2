@@ -16,7 +16,8 @@ extern char *resource(const char *path);
 visible char *readfile(const char *path) {
     if (strlen(path) > 2) {
         if (path[0] == ':' && path[1] == '/') {
-            return resource(path);
+            char *res = resource(path);
+            return res ? strdup(res) : NULL;
         }
     }
     FILE *file = fopen(path, "r");
@@ -83,6 +84,7 @@ visible char *join(const char *f, char **array) {
             if (tmp) {
                 ret = tmp;
             } else {
+                free(ret);
                 return NULL;
             }
         }
@@ -96,6 +98,7 @@ visible char *join(const char *f, char **array) {
                 if (tmp) {
                     ret = tmp;
                 } else {
+                    free(ret);
                     return NULL;
                 }
             }
@@ -160,70 +163,57 @@ visible char *int_to_string(int num) {
 
 /* Function to perform URL decoding */
 visible char *url_decode(const char *input) {
+    if (!input) {
+        return NULL;
+    }
     int cnt = 0;
     int i;
     for (i = 0; input[i] != '\0'; i++) {
-        if (input[i] == '%') {
-            if (isHexDigit(input[i + 1])) {
-                if (isHexDigit(input[i + 2])) {
-                    /* Skip '%', and the next two characters (assuming they are valid hexadecimal digits) */
-                    i += 2;
-                    cnt++;
-                }
-            }
-        } else {
-            cnt++;
+        if (input[i] == '%' && input[i + 1] && input[i + 2] &&
+            isHexDigit(input[i + 1]) && isHexDigit(input[i + 2])) {
+            i += 2;
         }
+        cnt++;
     }
 
-    /* +1 for null-terminator */
-    char *output = (char *) calloc((cnt + 1), sizeof(char));
-
+    char *output = (char *) calloc((size_t) cnt + 1, sizeof(char));
     if (output == NULL) {
-        perror("Memory allocation failed\n");
-        return (char *) input;
+        return NULL;
     }
 
     int j = 0;
     for (i = 0; input[i] != '\0'; i++) {
-        if (input[i] == '%') {
-            if (isHexDigit(input[i + 1])) {
-                if (isHexDigit(input[i + 2])) {
-                    const char hex[3] = { input[i + 1], input[i + 2], '\0' };
-                    output[j++] = (char) strtol(hex, NULL, 16);
-                    /* Skip '%', and the next two characters */
-                    i += 2;
-                }
-            }
+        if (input[i] == '%' && input[i + 1] && input[i + 2] &&
+            isHexDigit(input[i + 1]) && isHexDigit(input[i + 2])) {
+            const char hex[3] = { input[i + 1], input[i + 2], '\0' };
+            output[j++] = (char) strtol(hex, NULL, 16);
+            i += 2;
         } else {
             output[j++] = input[i];
         }
     }
-    /* Null-terminate the output string */
     output[j] = '\0';
-
     return output;
 }
 
 /* Function to perform URL encoding */
 visible char *url_encode(const char *input) {
+    if (!input) {
+        return NULL;
+    }
     int cnt = 0;
     int i;
     for (i = 0; input[i] != '\0'; i++) {
         if (!isalnum_c(input[i])) {
-            /* Two characters for % and the hexadecimal digit */
-            cnt += 2;
+            cnt += 3;
         } else {
             cnt++;
         }
     }
 
-    /* +1 for null-terminator */
-    char *output = (char *) calloc(cnt + 1, sizeof(char));
-
+    char *output = (char *) calloc((size_t) cnt + 1, sizeof(char));
     if (output == NULL) {
-        perror("Memory allocation failed\n");
-        return (char *) input;
+        return NULL;
     }
 
     int j = 0;
@@ -231,14 +221,11 @@ visible char *url_encode(const char *input) {
         if (isalnum_c(input[i])) {
             output[j++] = input[i];
         } else {
-            snprintf(output + j, sizeof(output) - j, "%%%02X", (unsigned char) input[i]);
-            /* Move to the next position in the output string */
+            snprintf(output + j, 4, "%%%02X", (unsigned char) input[i]);
             j += 3;
         }
     }
-    /* Null-terminate the output string */
     output[j] = '\0';
-
     return output;
 }
 
@@ -268,6 +255,9 @@ visible char *str_replace(const char *str, const char *oldSub, const char *newSu
     if (!str || !oldSub || !newSub) {
         return NULL;
     }
+    if (strlen(oldSub) == 0) {
+        return strdup(str);
+    }
     // Calculate lengths
     size_t strLen = strlen(str);
     size_t oldSubLen = strlen(oldSub);
@@ -282,7 +272,8 @@ visible char *str_replace(const char *str, const char *oldSub, const char *newSu
     }
 
     // Allocate memory for the new string
-    size_t newStrLen = strLen + count * (newSubLen - oldSubLen);
+    size_t removed_len = (size_t) count * oldSubLen;
+    size_t newStrLen = (removed_len <= strLen ? strLen - removed_len : 0) + (size_t) count * newSubLen;
     char *newStr = (char *) calloc(1, newStrLen + 1);  // +1 for the null terminator
     if (!newStr) {
         return NULL;  // Memory allocation failed
@@ -309,10 +300,6 @@ visible char *str_replace(const char *str, const char *oldSub, const char *newSu
 visible char **split(const char *data, const char *f) {
     if (strlen(data) == 0) {
         char **ret = calloc(1, sizeof(char *));
-        if (!ret) {
-            return NULL;
-        }
-        ret[0] = NULL;
         return ret;
     }
     array *a = array_new();
@@ -320,19 +307,26 @@ visible char **split(const char *data, const char *f) {
     size_t i = 0;
     size_t s = strlen(f);
     for (i = 0; data[i]; i++) {
-        if (strncmp(data + i, f, s) == 0) {
-            char word[i - cur + 1];
-            strncpy(word, &data[cur], i - cur);
-            word[i - cur] = '\0';
-            array_add(a, word);
+        if (s > 0 && strncmp(data + i, f, s) == 0) {
+            size_t wlen = i - cur;
+            char *word = calloc(wlen + 1, sizeof(char));
+            if (word) {
+                memcpy(word, &data[cur], wlen);
+                array_add(a, word);
+                free(word);
+            }
             cur = i + s;
+            i += s - 1;
         }
     }
-    char word[i - cur + 1];
-    strncpy(word, &data[cur], i - cur);
-    word[i - cur] = '\0';
-    array_add(a, word);
-    char **ret = array_get(a, &i);
+    size_t wlen = i - cur;
+    char *word = calloc(wlen + 1, sizeof(char));
+    if (word) {
+        memcpy(word, &data[cur], wlen);
+        array_add(a, word);
+        free(word);
+    }
+    char **ret = array_get(a, NULL);
     array_unref(a);
     return ret;
 }
@@ -348,14 +342,19 @@ visible char *strip(const char *str) {
         src++;
     }
 
+    size_t src_len = strlen(src);
+    if (src_len == 0) {
+        return strdup("");
+    }
+
     // Trim trailing whitespace
-    const char *end = src + strlen(src) - 1;
+    const char *end = src + src_len - 1;
     while (end > src && isspace((unsigned char) *end)) {
         end--;
     }
 
     // Calculate the length of the trimmed string
-    size_t length = end - src + 1;
+    size_t length = (size_t) (end - src) + 1;
 
     // Allocate memory for the new string
     char *trimmed = (char *) calloc(1, length + 1);

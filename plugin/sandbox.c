@@ -30,9 +30,21 @@ static int sandbox_fn(char **args) {
     char *bind = variable_get_value(vars, "bind");
     if (bind && strlen(bind)) {
         char **mounts = split(bind, " ");
-        for (size_t i = 0; mounts[i]; i++) {
-            char **parts = split(mounts[i], ":");
-            sandbox_configure_bind(handle, parts[0], parts[1]);
+        if (mounts) {
+            for (size_t i = 0; mounts[i]; i++) {
+                char **parts = split(mounts[i], ":");
+                if (parts && parts[0] && parts[1]) {
+                    sandbox_configure_bind(handle, parts[0], parts[1]);
+                }
+                if (parts) {
+                    for (size_t j = 0; parts[j]; j++) {
+                        free(parts[j]);
+                    }
+                    free(parts);
+                }
+                free(mounts[i]);
+            }
+            free(mounts);
         }
     }
     char *network = variable_get_value(vars, "network");

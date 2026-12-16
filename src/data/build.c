@@ -67,12 +67,22 @@ visible char *ympbuild_package_filename(const char *path) {
 
     // Read the contents of the ympbuild file into the context
     ymp->ctx = readfile(ympfile);
+    if (!ymp->ctx) {
+        free(ymp);
+        free(ympfile);
+        return NULL;
+    }
 
     // Define variables for name and version from the ympbuild context
     char *name = ympbuild_get_value(ymp, "name");
     char *version = ympbuild_get_value(ymp, "version");
     char *release = ympbuild_get_value(ymp, "release");
     char *ret = NULL;
+    if (!name || !version || !release) {
+        free(name); free(version); free(release);
+        free(ymp->ctx); free(ymp); free(ympfile);
+        return NULL;
+    }
     size_t total_size = strlen(name) + strlen(version) + strlen(release) + strlen(ARCH) + 10;
     ret = calloc(total_size, sizeof(char));
     if (!ret) {
@@ -102,12 +112,22 @@ visible char *ympbuild_source_filename(const char *path) {
 
     // Read the contents of the ympbuild file into the context
     ymp->ctx = readfile(ympfile);
+    if (!ymp->ctx) {
+        free(ymp);
+        free(ympfile);
+        return NULL;
+    }
 
     // Define variables for name and version from the ympbuild context
     char *name = ympbuild_get_value(ymp, "name");
     char *version = ympbuild_get_value(ymp, "version");
     char *release = ympbuild_get_value(ymp, "release");
     char *ret = NULL;
+    if (!name || !version || !release) {
+        free(name); free(version); free(release);
+        free(ymp->ctx); free(ymp); free(ympfile);
+        return NULL;
+    }
     size_t total_size = strlen(name) + strlen(version) + strlen(release) + 20;
     ret = calloc(total_size, sizeof(char));
     if (!ret) {
@@ -200,12 +220,16 @@ visible int ympbuild_run_function(ympbuild *ymp, const char *name) {
         if (chdir(ymp->path) < 0) {
             warning(_("Build directory is invalid or inaccessible.\n"));
             free(command);
+            free(envs[0]);
+            free(envs[1]);
             return -1;
         }
         execve(args[0], args, envs);
         warning(_("Failed to execute build command.\n"));
         free(command);
-        exit(1);
+        free(envs[0]);
+        free(envs[1]);
+        _exit(1);
     } else {
         disable_raw_mode();
         int status = 0;
@@ -271,7 +295,8 @@ static bool get_resource(const char *resource_path, const char *resource_name, s
     debug("Source: %s %s\n", source_url, expected_hash);
 
     // Get the file name from the source URL
-    char *source_file_name = basename((char *) source_url);
+    const char *slash = strrchr(source_url, '/');
+    const char *source_file_name = slash ? slash + 1 : source_url;
 
     // Construct the target cache directory path
     char *cache_directory = build_string("%s/cache/%s", BUILD_DIR, resource_name);
@@ -402,6 +427,7 @@ static void configure_header(ympbuild *ymp) {
     char *tmp = readfile(":/ympbuild-header.sh");
     char *old = NULL;
     ymp->header = str_replace(tmp ? tmp : "", "@buildpath@", ymp->path ? ymp->path : "");
+    free(tmp);
 #define header_replace(H, A, B)           \
     do {                                  \
         old = (H);                        \
@@ -665,24 +691,26 @@ static void generate_metadata(ympbuild *ymp, bool is_source) {
         }
 
         // Add dependencies for each use flag
-        for (size_t i = 0; flags && flags[i] && strlen(flags[i]) > 0; i++) {
-            char *hline = build_string("    %s-depends:\n", flags[i]);
-            if (hline) {
-                array_add(a, hline);
-                free(hline);
-            }
-            char *key = build_string("%s_depends", flags[i]);
-            char **deps = key ? ympbuild_get_array(ymp, key) : NULL;
-            free(key);
-            for (size_t j = 0; deps && deps[j]; j++) {
-                char *line = build_string("      - %s\n", deps[j]);
-                if (line) {
-                    array_add(a, line);
-                    free(line);
+        for (size_t i = 0; flags && flags[i]; i++) {
+            if (strlen(flags[i]) > 0) {
+                char *hline = build_string("    %s-depends:\n", flags[i]);
+                if (hline) {
+                    array_add(a, hline);
+                    free(hline);
                 }
-                free(deps[j]);  // Free each dependency string
+                char *key = build_string("%s_depends", flags[i]);
+                char **deps = key ? ympbuild_get_array(ymp, key) : NULL;
+                free(key);
+                for (size_t j = 0; deps && deps[j]; j++) {
+                    char *line = build_string("      - %s\n", deps[j]);
+                    if (line) {
+                        array_add(a, line);
+                        free(line);
+                    }
+                    free(deps[j]);  // Free each dependency string
+                }
+                free(deps);      // Free the array of dependencies
             }
-            free(deps);      // Free the array of dependencies
             free(flags[i]);  // Free each flag string
         }
         free(flags);        // Free the array of flags
@@ -1116,7 +1144,6 @@ visible char *create_package(const char *path) {
             }
             free(files);
         }
-        free(metadata);
     } else if (yaml_has_area(metadata, "package")) {
         // Create a new archive object for packaging files
         Archive *a = archive_new();
@@ -1241,6 +1268,7 @@ visible char *create_package(const char *path) {
         return NULL;  // Return NULL if changing back fails
     }
     if (rc < 0) {
+        free(ret);
         return NULL;
     }
 

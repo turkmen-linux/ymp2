@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <core/logger.h>
 #include <core/ymp.h>
@@ -12,10 +13,14 @@ static int set_fn(char **args) {
 static int get_fn(char **args) {
     if (!args[0]) {
         char **names = variable_get_names(global->variables);
-        for (size_t i = 0; names[i]; i++) {
-            const char *value = get_value(names[i]);
-            color_print(NORMAL, COLOR_BLUE, "%s", names[i]);
-            print(" = %s\n", value);
+        if (names) {
+            for (size_t i = 0; names[i]; i++) {
+                const char *value = get_value(names[i]);
+                color_print(NORMAL, COLOR_BLUE, "%s", names[i]);
+                print(" = %s\n", value);
+                free(names[i]);
+            }
+            free(names);
         }
     } else {
         for (size_t i = 0; args[i]; i++) {

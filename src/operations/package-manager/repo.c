@@ -202,7 +202,6 @@ static int repo_index(const char *path) {
     for (size_t i = 0; files[i]; i++) {
         // filter non-ymp files
         if (!endswith(files[i], ".ymp")) {
-            free(files[i]);
             continue;
         }
         out[cur].uri = files[i] + strlen(path);
@@ -216,6 +215,7 @@ static int repo_index(const char *path) {
     FILE *f = fopen(index_path, "w");
     if (!f) {
         perror("Failed to open file:");
+        status = 1;
         goto repo_index_free;
     }
     fprintf(f, "index:\n");
@@ -239,7 +239,10 @@ static int repo_index(const char *path) {
     set_gpg_repicent(repicent);
     gpg_sign_file(index_path);
 repo_index_free:
-    fclose(f);
+    if (f) {
+        fclose(f);
+    }
+    jobs_unref(j);
     // cleanup memory
     for (size_t i = 0; i < cur; i++) {
         if (out[i].metadata) {

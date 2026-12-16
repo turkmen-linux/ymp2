@@ -27,8 +27,8 @@ static char *git_clone(const char *git_url) {
 
 static int build(void **args) {
     for (size_t i = 0; args[i]; i++) {
+        char *orig_arg = args[i];
         char *target = get_value("output");
-
         if (strlen(target) == 0) {
             target = args[i];
         }
@@ -39,53 +39,78 @@ static int build(void **args) {
                 args[i] = git_path;
             } else {
                 warning(_("Failed to fetch git repository\n"));
+                args[i] = orig_arg;
                 return 1;
             }
         }
         char *cache = build_source_from_path(args[i]);
-        // create source package
-        char *spkg = create_package(cache);
-        char *sname = ympbuild_source_filename(args[i]);
-        char *target_sfile = build_string("%s/%s", target, sname);
-        (void) move_file(spkg, target_sfile);
-
-        debug("Bulid cache %s\n", cache);
-        if (!isdir(cache)) {
+        if (!cache) {
+            args[i] = orig_arg;
+            free(git_path);
             return 1;
         }
-        const char *fbuild = build_binary_from_path(cache);
-        if (fbuild == NULL) {
+        char *spkg = create_package(cache);
+        char *sname = ympbuild_source_filename(args[i]);
+        if (!sname) {
+            free(spkg);
             free(cache);
+            args[i] = orig_arg;
+            free(git_path);
+            return 1;
+        }
+        char *target_sfile = build_string("%s/%s", target, sname);
+        if (spkg) {
+            (void) move_file(spkg, target_sfile);
+        }
+        debug("Bulid cache %s\n", cache);
+        if (!isdir(cache)) {
+            free(spkg);
+            free(sname);
+            free(target_sfile);
+            free(cache);
+            args[i] = orig_arg;
+            free(git_path);
+            return 1;
+        }
+        char *fbuild = build_binary_from_path(cache);
+        if (fbuild == NULL) {
+            free(spkg);
+            free(sname);
+            free(target_sfile);
+            free(cache);
+            args[i] = orig_arg;
+            free(git_path);
             return 1;
         }
         char *pkg = create_package(fbuild);
         debug("Output package %s %s %d\n", pkg, args[i], i);
-
         char *pname = ympbuild_package_filename(args[i]);
-        // move binary package file to output
-        char *target_pfile = build_string("%s/%s", target, pname);
+        char *target_pfile = pname ? build_string("%s/%s", target, pname) : NULL;
         create_dir(target);
-        (void) move_file(pkg, target_pfile);
-        // free memory
+        if (pkg && target_pfile) {
+            (void) move_file(pkg, target_pfile);
+        }
+        free(fbuild);
+        free(spkg);
         free(pkg);
         free(pname);
         free(sname);
         free(cache);
-        // install package
-        if (get_bool("install")) {
+        if (get_bool("install") && target_pfile) {
             char *iargs[] = { target_pfile, NULL };
             int status = operation_main(global->manager, "install", iargs);
             if (status != 0) {
                 free(target_pfile);
                 free(target_sfile);
+                args[i] = orig_arg;
+                free(git_path);
                 return status;
             }
         }
         free(target_pfile);
         free(target_sfile);
-        if (git_path) {
-            free(git_path);
-        }
+        args[i] = orig_arg;
+        free(git_path);
     }
     return 0;
 }

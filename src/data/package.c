@@ -66,10 +66,38 @@ visible void package_unref(Package *pkg) {
     free(pkg);
 }
 
+static void package_clear_loaded(Package *pkg) {
+    free((char *) pkg->metadata);
+    pkg->metadata = NULL;
+    free((char *) pkg->files);
+    pkg->files = NULL;
+    free((char *) pkg->links);
+    pkg->links = NULL;
+    free((char *) pkg->name);
+    pkg->name = NULL;
+    free((char *) pkg->version);
+    pkg->version = NULL;
+    if (pkg->dependencies) {
+        for (size_t i = 0; pkg->dependencies[i]; i++) {
+            free(pkg->dependencies[i]);
+        }
+        free(pkg->dependencies);
+        pkg->dependencies = NULL;
+    }
+    if (pkg->groups) {
+        for (size_t i = 0; pkg->groups[i]; i++) {
+            free(pkg->groups[i]);
+        }
+        free(pkg->groups);
+        pkg->groups = NULL;
+    }
+}
+
 visible bool package_load_from_file(Package *pkg, const char *path) {
     if (!pkg) {
         return false;
     }
+    package_clear_loaded(pkg);
     debug("Package load from file: %s\n", path);
     // Check if the specified path is a valid file
     if (!isfile(path)) {
@@ -160,15 +188,24 @@ visible bool package_load_from_metadata(Package *pkg, const char *metadata, bool
 }
 
 visible bool package_download(Package *p, const char *repo_uri) {
+    if (!p || !p->metadata || !repo_uri) {
+        return false;
+    }
     // Generate download URI
     debug("Download from repo: %s %s\n", repo_uri, p->name);
     char *uri_val = yaml_get_value(p->metadata, "uri");
     char *uri = str_replace(repo_uri, "$uri", uri_val ? uri_val : "");
     free(uri_val);
+    if (!uri) {
+        return false;
+    }
     // Download file into cache
     char *destdir = get_value("DESTDIR");
     char *pkgname = build_string("%s-%s-%d", p->name, p->version, p->release);
-    p->path = build_string("%s/%s/packages/%s", destdir, STORAGE, basename(uri));
+    const char *base = strrchr(uri, '/');
+    base = base ? base + 1 : uri;
+    free((char *) p->path);
+    p->path = build_string("%s/%s/packages/%s", destdir, STORAGE, base);
     // Fetch package
     bool status = fetch(uri, p->path);
     // Cleanup
@@ -305,6 +342,14 @@ visible bool package_extract(Package *pkg) {
 
     size_t i = 0;                    // Initialize index for file listing
     char **files = listdir(tmpdir);  // List files in the temporary directory
+    if (!files) {
+        free(tmpdir);
+        free(rootfs);
+        free(metadata_dir);
+        free(files_dir);
+        free(links_dir);
+        return false;
+    }
 
     // Loop through the files in the temporary directory
     while (files[i]) {
@@ -327,8 +372,8 @@ visible bool package_extract(Package *pkg) {
             char *yaml_hash = yaml_get_value(pkg->metadata, "archive-hash");
 
             // Compare the calculated hash with the expected hash
-            if (!iseq(hash, yaml_hash)) {
-                warning(_("Package archive hash mismatch: Expected '%s', Received '%s'\n"), hash, yaml_hash);
+            if (!hash || !yaml_hash || !iseq(hash, yaml_hash)) {
+                warning(_("Package archive hash mismatch: Expected '%s', Received '%s'\n"), yaml_hash ? yaml_hash : "", hash ? hash : "");
                 free(hash);
                 free(yaml_hash);
                 free(file);
@@ -424,7 +469,13 @@ visible bool package_load_from_installed(Package *pkg, const char *name) {
         is_package = false;
         goto free_package_load_from_installed;
     }
-    pkg->metadata = yaml_get_area(manifest, "ymp");
+    char *ymp_data = yaml_get_area(manifest, "ymp");
+    if (!ymp_data) {
+        free(manifest);
+        is_package = false;
+        goto free_package_load_from_installed;
+    }
+    pkg->metadata = ymp_data;
     // Check if the metadata contains a "source" area
     if (yaml_has_area(pkg->metadata, "source")) {
         pkg->is_source = true;                                    // Mark package as a source package

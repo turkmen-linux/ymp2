@@ -37,6 +37,9 @@ visible char *calculate_hash(int type, const char *path) {
         break;
     }
     mdctx = EVP_MD_CTX_create();
+    if (!mdctx) {
+        return NULL;
+    }
 
     ssize_t byte = 0;
 

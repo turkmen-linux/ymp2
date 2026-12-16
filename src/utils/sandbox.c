@@ -90,6 +90,16 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
     char **binds = array_get(sandbox->binds, &len);
     for (size_t i = 0; i < len; i++) {
         char **parts = split(binds[i], " ");
+        if (!parts || !parts[0] || !parts[1]) {
+            if (parts) {
+                for (size_t j = 0; parts[j]; j++) {
+                    free(parts[j]);
+                }
+                free(parts);
+            }
+            free(binds[i]);
+            continue;
+        }
         char *target = build_string("/tmp/ymp-root%s", parts[1]);
         // A "tmpfs" source is mounted as a fresh tmpfs instead of a bind mount.
         int ret;
@@ -103,11 +113,13 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
         if (ret < 0) {
             perror("mount");
             warning(_("Failed to mount: %s\n"), target);
-            continue;
         }
         free(target);
-        free(binds[i]);
+        for (size_t j = 0; parts[j]; j++) {
+            free(parts[j]);
+        }
         free(parts);
+        free(binds[i]);
     }
     free(binds);
 

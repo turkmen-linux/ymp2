@@ -30,8 +30,9 @@ visible char **get_group_packages(const char *name) {
             if (strcmp(name + 1, "universe") == 0) {
                 array_add(res, repos[i]->packages[j]->name);
             } else if (strcmp(name + 1, "world") == 0) {
-                pi->name = repos[i]->packages[j]->name;
-                if (package_is_installed(pi)) {
+                free((char *) pi->name);
+                pi->name = strdup(repos[i]->packages[j]->name);
+                if (pi->name && package_is_installed(pi)) {
                     array_add(res, repos[i]->packages[j]->name);
                 }
             } else {
@@ -55,6 +56,7 @@ visible char **get_group_packages(const char *name) {
             }
         }
     }
+    package_unref(pi);
     size_t len;
     char **ret = array_get(res, &len);
     array_unref(res);
@@ -76,8 +78,12 @@ static void resolve_dependency_fn(char *name, bool emerge) {
 
     if (name[0] == '@') {
         char **grp_pkgs = get_group_packages(name);
-        for (size_t i = 0; grp_pkgs[i]; i++) {
-            resolve_dependency_fn(grp_pkgs[i], emerge);
+        if (grp_pkgs) {
+            for (size_t i = 0; grp_pkgs[i]; i++) {
+                resolve_dependency_fn(grp_pkgs[i], emerge);
+                free(grp_pkgs[i]);
+            }
+            free(grp_pkgs);
         }
         return;
     }
@@ -224,6 +230,10 @@ visible Repository **resolve_begin() {
     // Build the path to the repository index
     char *repodir = build_string("%s/%s/index", get_value("DESTDIR"), STORAGE);
     char **dirs = listdir(repodir);  // List the directories in the repository
+    if (!dirs) {
+        free(repodir);
+        return NULL;
+    }
 
     size_t i = 0;
     size_t j = 0;
@@ -238,6 +248,9 @@ visible Repository **resolve_begin() {
     }
     if (j == 0) {
         warning(_("Repository list is empty.\n"));
+        for (size_t k = 0; dirs[k]; k++) {
+            free(dirs[k]);
+        }
         free(dirs);
         free(repodir);
         return NULL;
@@ -254,13 +267,18 @@ visible Repository **resolve_begin() {
         }
         char *index = build_string("%s/%s", repodir, dirs[i]);
         repos[j] = repository_new();                  // Create a new repository instance
-        repository_load_from_index(repos[j], index);  // Load the repository data
+        if (repos[j]) {
+            repository_load_from_index(repos[j], index);  // Load the repository data
+        }
         i++;
         j++;
         free(index);
     }
 
     // Free the directory list and the repository directory string
+    for (size_t k = 0; dirs[k]; k++) {
+        free(dirs[k]);
+    }
     free(dirs);
     free(repodir);
     return repos;
@@ -268,15 +286,14 @@ visible Repository **resolve_begin() {
 
 // Function to clean up resources after dependency resolution
 visible void resolve_end(Repository **frepos) {
-    if (frepos == NULL) {
-        return;
-    }
     // Unreference and free each repository
-    for (size_t i = 0; frepos[i]; i++) {
-        repository_unref(frepos[i]);
+    if (frepos) {
+        for (size_t i = 0; frepos[i]; i++) {
+            repository_unref(frepos[i]);
+        }
+        free(frepos);  // Free the repository pointer array
+        repos = NULL;
     }
-    free(frepos);  // Free the repository pointer array
-    repos = NULL;
     // Free packages not owned by any repository (created by resolve_reverse_dependency_fn)
     if (resolved) {
         for (size_t i = 0; i < resolved_count; i++) {
@@ -300,11 +317,19 @@ visible Package **resolve_dependency(char *name) {
         return NULL;  // Dont resolve package if repository list is empty
     }
     if (resolved != NULL) {
+        for (size_t i = 0; i < resolved_count; i++) {
+            if (resolved[i] && resolved[i]->repo == NULL) {
+                package_unref(resolved[i]);
+            }
+        }
         free(resolved);
     }
     resolved = calloc(1024, sizeof(Package *));  // Create a new array for resolved packages
     resolved_count = 0;                          // reset resolve count
     resolved_total = 0;                          // reset resolve total
+    if (cache) {
+        array_unref(cache);
+    }
     cache = array_new();                         // Create a new array for caching resolved packages
 
     resolve_dependency_fn(name, !get_bool("no-emerge"));  // Resolve dependencies recursively
@@ -317,11 +342,19 @@ visible Package **resolve_dependency(char *name) {
 visible Package **resolve_reverse_dependency(char *name) {
     size_t begin_time = get_epoch();
     if (resolved != NULL) {
+        for (size_t i = 0; i < resolved_count; i++) {
+            if (resolved[i] && resolved[i]->repo == NULL) {
+                package_unref(resolved[i]);
+            }
+        }
         free(resolved);
     }
     resolved = calloc(1024, sizeof(Package *));  // Create a new array for resolved packages
     resolved_count = 0;                          // reset resolve count
     resolved_total = 0;                          // reset resolve total
+    if (cache) {
+        array_unref(cache);
+    }
     cache = array_new();                         // Create a new array for caching resolved packages
     info(_("Reverse dependencies resolved in %d µs\n"), get_epoch() - begin_time);
     resolve_reverse_dependency_fn(name);

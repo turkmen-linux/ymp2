@@ -61,34 +61,39 @@ static void repository_load_data(Repository *repo, const char *data, bool is_sou
         areas = yaml_get_area_list(data, "package", &len);
     }
 
-    if (len == 0) {
+    if (!areas || len == 0) {
         free(areas);
         return;
     }
     debug("loaded: %d\n", len);
 
     // Reallocate package storage
-    repo->packages = realloc(repo->packages, (repo->package_count + len) * sizeof(Package *));
-    if (!repo->packages) {
+    size_t new_count = repo->package_count + (size_t) len;
+    Package **new_packages = realloc(repo->packages, new_count * sizeof(Package *));
+    if (!new_packages) {
         color_print(BOLD, COLOR_RED, "Memory allocation failed: %ld packages.\n", repo->package_count + len);
         for (int i = 0; i < len; i++)
             free(areas[i]);
         free(areas);
         return;  // Handle memory allocation failure
     }
+    repo->packages = new_packages;
 
     // Load packages
     for (int i = 0; i < len && areas[i]; i++) {
-        repo->packages[repo->package_count] = package_new();
-        repo->packages[repo->package_count]->is_virtual = true;
-        repo->packages[repo->package_count]->repo = (void *) repo;
-        if (repo->packages[repo->package_count] == NULL) {
+        Package *pkg = package_new();
+        if (pkg == NULL) {
             print(_("Failed to create new package.\n"));
+            free(areas[i]);
             continue;
         }
-        package_load_from_metadata(repo->packages[repo->package_count], areas[i], is_source);
+        pkg->is_virtual = true;
+        pkg->repo = (void *) repo;
+        repo->packages[repo->package_count] = pkg;
+        package_load_from_metadata(pkg, areas[i], is_source);
         repo->package_count++;
     }
+    free(areas);
 }
 
 visible Package *repository_get(Repository *repo, const char *name, bool is_source) {

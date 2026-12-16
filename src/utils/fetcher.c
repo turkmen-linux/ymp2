@@ -58,8 +58,13 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
     fetch->curl = curl;
     if (fetch->curl) {
         char *dir = strdup(path);
-        dirname(dir);
-        create_dir(dir);
+        if (!dir) {
+            curl_easy_cleanup(fetch->curl);
+            free(fetch);
+            return false;
+        }
+        char *parent = dirname(dir);
+        create_dir(parent);
         free(dir);
 
         fetch->fp = fopen(path, "wb");
@@ -77,7 +82,9 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
         chunk = curl_slist_append(chunk, "Ymp: \"NE MUTLU TURKUM DIYENE\"");
         curl_easy_setopt(fetch->curl, CURLOPT_HTTPHEADER, chunk);
         char *useragent = build_string("Ymp fetcher/%s", VERSION);
-        curl_easy_setopt(fetch->curl, CURLOPT_USERAGENT, useragent);
+        if (useragent) {
+            curl_easy_setopt(fetch->curl, CURLOPT_USERAGENT, useragent);
+        }
         curl_easy_setopt(fetch->curl, CURLOPT_URL, url);
         curl_easy_setopt(fetch->curl, CURLOPT_WRITEFUNCTION, write_data);
         curl_easy_setopt(fetch->curl, CURLOPT_WRITEDATA, fetch);

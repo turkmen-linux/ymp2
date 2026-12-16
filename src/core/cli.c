@@ -26,16 +26,22 @@ visible int ymp_main(int argc, char **argv) {
                 print(_("YMP is a reliable and efficient package manager.\n"));
                 show_ver = true;
             } else if (show_ver && iseq(argv[i], "--flag")) {
-                print("\n%s\n", readfile(":/flag.txt"));
+                char *flag = readfile(":/flag.txt");
+                print("\n%s\n", flag ? flag : "");
+                free(flag);
             }
         }
         if (show_ver) {
             fflush(NULL);
+            ymp_unref(ymp);
             return 0;
         }
         if (isfile(argv[1])) {
-            int script_status = run_script(readfile(argv[1]));
+            char *script = readfile(argv[1]);
+            int script_status = script ? run_script(script) : 1;
+            free(script);
             fflush(NULL);
+            ymp_unref(ymp);
             return script_status;
         }
         ymp_add(ymp, argv[1], parse_args(argv + 2, false));

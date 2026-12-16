@@ -33,7 +33,9 @@ static void labels_unref() {
         free((char *) labels[i].name);
     }
     free(labels);
+    labels = NULL;
     label_cur = 0;
+    label_max = 32;
 }
 
 static char *exec_capture(const char *cmd) {
@@ -49,9 +51,18 @@ static char *exec_capture(const char *cmd) {
     return strdup(buf);
 }
 
+static void tok_append(char *tok, size_t size, size_t *pos, char c) {
+    if (*pos + 1 < size) {
+        tok[(*pos)++] = c;
+    }
+}
+
 static char **tokenize_line(const char *line, bool *stop_expr) {
     size_t cap = 32, cnt = 0;
     char **args = calloc(cap, sizeof(char *));
+    if (!args) {
+        return NULL;
+    }
     char tok[4096];
     size_t tpos = 0;
     bool dq = false, sq = false, literal = false;
@@ -90,12 +101,12 @@ static char **tokenize_line(const char *line, bool *stop_expr) {
         }
 
         if (sq) {
-            tok[tpos++] = c;
+            tok_append(tok, sizeof(tok), &tpos, c);
             line++;
             continue;
         }
         if (literal) {
-            tok[tpos++] = c;
+            tok_append(tok, sizeof(tok), &tpos, c);
             line++;
             continue;
         }
@@ -103,7 +114,7 @@ static char **tokenize_line(const char *line, bool *stop_expr) {
         if (c == '\\') {
             line++;
             if (*line) {
-                tok[tpos++] = *line;
+                tok_append(tok, sizeof(tok), &tpos, *line);
                 line++;
             }
             continue;
@@ -220,13 +231,13 @@ static char **tokenize_line(const char *line, bool *stop_expr) {
                 literal = true;
                 continue;
             }
-            tok[tpos++] = '-';
-            tok[tpos++] = '-';
+            tok_append(tok, sizeof(tok), &tpos, '-');
+            tok_append(tok, sizeof(tok), &tpos, '-');
             line++;
             continue;
         }
 
-        tok[tpos++] = c;
+        tok_append(tok, sizeof(tok), &tpos, c);
         line++;
     }
 
@@ -252,23 +263,33 @@ visible char **parse_args(char **args, bool free_strings) {
         if (strlen(args[i]) > 2 && args[i][0] == '-' && args[i][1] == '-') {
             for (offset = 0; args[i][offset] && args[i][offset] != '='; offset++) {
             }
-            char var[offset - 1];
-            strncpy(var, args[i] + 2, offset - 2);
-            var[offset - 2] = '\0';
+            size_t namelen = offset - 2;
+            char *var = calloc(namelen + 1, sizeof(char));
+            if (!var) {
+                continue;
+            }
+            memcpy(var, args[i] + 2, namelen);
+            var[namelen] = '\0';
+            const char *varname = var;
             if (strcmp(var, "destdir") == 0) {
-                strcpy(var, "DESTDIR");
+                varname = "DESTDIR";
             } else if (strcmp(var, "build:directory") == 0) {
-                strcpy(var, "BUILD_DIR");
+                varname = "BUILD_DIR";
             }
             debug("offset=%lld len=%lld\n", offset, strlen(args[i]));
             if (offset >= strlen(args[i])) {
-                set_bool(var, true);
+                set_bool(varname, true);
             } else {
-                char val[strlen(args[i]) - offset - 1];
-                strncpy(val, args[i] + offset + 1, strlen(args[i]) - offset - 1);
-                val[strlen(args[i]) - offset - 1] = '\0';
-                set_value(var, val);
+                size_t vlen = strlen(args[i]) - offset - 1;
+                char *val = calloc(vlen + 1, sizeof(char));
+                if (val) {
+                    memcpy(val, args[i] + offset + 1, vlen);
+                    val[vlen] = '\0';
+                    set_value(varname, val);
+                    free(val);
+                }
             }
+            free(var);
             if (free_strings) {
                 free(args[i]);
             }
@@ -404,19 +425,24 @@ visible int run_script(const char *script) {
                 }
                 free(t);
                 char **la = parse_line(lines[i]);
-                if (la && iseq(la[0], "ret")) {
+                if (la && la[0] && iseq(la[0], "ret")) {
                     for (size_t j = 0; la[j]; j++)
                         free(la[j]);
                     free(la);
                     break;
                 }
-                for (size_t j = 0; la[j]; j++)
-                    free(la[j]);
-                free(la);
+                if (la) {
+                    for (size_t j = 0; la[j]; j++)
+                        free(la[j]);
+                    free(la);
+                }
             }
             if (lines[i] == NULL) {
                 i--;  // keep the outer loop's i++ on the NULL terminator
             }
+            goto args_cleanup;
+        }
+        if (iseq(args[0], "endif")) {
             goto args_cleanup;
         }
         if (iseq(args[0], "if")) {
@@ -531,6 +557,18 @@ visible int run_script(const char *script) {
         for (size_t j = 0; args[j]; j++)
             free(args[j]);
         free(args);
+        labels_unref();
+        if (while_stack) {
+            free(while_stack);
+            while_stack = NULL;
+        }
+        if (ret_stack) {
+            free(ret_stack);
+            ret_stack = NULL;
+        }
+        for (size_t i = 0; lines[i]; i++)
+            free(lines[i]);
+        free(lines);
         return 1;
     }
     labels_unref();

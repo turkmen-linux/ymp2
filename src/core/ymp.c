@@ -146,9 +146,6 @@ visible Ymp *ymp_init() {
 
 visible void ymp_unref(Ymp *ymp) {
     YmpPrivate *queue = (YmpPrivate *) ymp->priv_data;
-    for (size_t i = 0; i < queue->length; i++) {
-        free(queue->item[i].args);
-    }
     free(queue->item);
     free(ymp->priv_data);
     array_unref(ymp->errors);
@@ -160,13 +157,15 @@ visible void ymp_unref(Ymp *ymp) {
 visible void ymp_add(Ymp *ymp, const char *name, void *args) {
     YmpPrivate *queue = (YmpPrivate *) ymp->priv_data;
     if (queue->length >= queue->capacity) {
-        queue->capacity += 32;
-        queue->item = realloc(queue->item, sizeof(OperationJob) * queue->capacity);
-        if (queue->item == NULL) {
+        size_t new_capacity = queue->capacity + 32;
+        OperationJob *new_item = realloc(queue->item, sizeof(OperationJob) * new_capacity);
+        if (new_item == NULL) {
             // Handle memory allocation failure
             print(_("Memory allocation failed\n"));
             return;
         }
+        queue->item = new_item;
+        queue->capacity = new_capacity;
     }
     queue->item[queue->length].name = name;
     queue->item[queue->length].args = args;
