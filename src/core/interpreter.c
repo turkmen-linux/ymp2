@@ -255,6 +255,11 @@ visible char **parse_args(char **args, bool free_strings) {
             char var[offset - 1];
             strncpy(var, args[i] + 2, offset - 2);
             var[offset - 2] = '\0';
+            if (strcmp(var, "destdir") == 0) {
+                strcpy(var, "DESTDIR");
+            } else if (strcmp(var, "build:directory") == 0) {
+                strcpy(var, "BUILD_DIR");
+            }
             debug("offset=%lld len=%lld\n", offset, strlen(args[i]));
             if (offset >= strlen(args[i])) {
                 set_bool(var, true);

@@ -1,6 +1,8 @@
 #include <config.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/variable.h>
@@ -82,7 +84,16 @@ static int install_main(char **args) {
     // Begin resolver and init job manager
     Repository **repos = resolve_begin();
     if (repos == NULL) {
-        return 2;
+        bool has_local = false;
+        for (size_t r = 0; args[r]; r++) {
+            if (isfile(args[r])) {
+                has_local = true;
+                break;
+            }
+        }
+        if (!has_local) {
+            return 2;
+        }
     }
     jobs *download_jobs = jobs_new();
     jobs *install_jobs = jobs_new();
@@ -92,10 +103,12 @@ static int install_main(char **args) {
     }
 
     // base packages upgrade first
-    install_schedule("@sys.base", download_jobs, install_jobs);
+    if (repos != NULL) {
+        install_schedule("@sys.base", download_jobs, install_jobs);
+    }
 
     // Upgrade installed packages first
-    if (get_bool("upgrade")) {
+    if (repos != NULL && get_bool("upgrade")) {
         char **need_upgrade = resolve_upgrade(repos);
         if (need_upgrade) {
             for (size_t u = 0; need_upgrade[u]; u++) {
@@ -132,7 +145,7 @@ static int install_main(char **args) {
         status = 1;
     }
     const char *ldconfig[] = { "/sbin/ldconfig", NULL };
-    if (status == 0) {
+    if (status == 0 && strcmp(get_value("DESTDIR"), "/") == 0 && geteuid() == 0) {
         status = run_args((char **) ldconfig);
     }
 

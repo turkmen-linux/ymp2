@@ -30,14 +30,18 @@ visible int ymp_main(int argc, char **argv) {
             }
         }
         if (show_ver) {
+            fflush(NULL);
             return 0;
         }
         if (isfile(argv[1])) {
-            return run_script(readfile(argv[1]));
+            int script_status = run_script(readfile(argv[1]));
+            fflush(NULL);
+            return script_status;
         }
         ymp_add(ymp, argv[1], parse_args(argv + 2, false));
     } else {
         print(_("Please provide a command. Use 'ymp help' for usage information.\n"));
+        fflush(NULL);
         ymp_unref(ymp);
         return 1;
     }
@@ -46,5 +50,6 @@ visible int ymp_main(int argc, char **argv) {
     }
     int status = ymp_run(ymp);
     ymp_unref(ymp);
+    fflush(NULL);
     return status;
 }

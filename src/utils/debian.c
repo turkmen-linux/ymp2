@@ -1,13 +1,140 @@
+#include <config.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libgen.h>
+#include <limits.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+#include <core/logger.h>
+#include <core/ymp.h>
 #include <utils/archive.h>
+#include <utils/array.h>
+#include <utils/debian.h>
+#include <utils/error.h>
+#include <utils/fetcher.h>
 #include <utils/file.h>
+#include <utils/hash.h>
+#include <utils/string.h>
+#include <utils/yaml.h>
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
+static void free_strings(char **list) {
+    if (!list) {
+        return;
+    }
+    for (size_t i = 0; list[i]; i++) {
+        free(list[i]);
+    }
+    free(list);
+}
+
+static const char *debian_destdir(void) {
+    char *dest = get_value("DESTDIR");
+    if (!dest || strlen(dest) == 0 || strcmp(dest, "/") == 0) {
+        char *lower = get_value("destdir");
+        if (lower && strlen(lower) > 0) {
+            dest = lower;
+        }
+    }
+    if (!dest || strlen(dest) == 0) {
+        return "/";
+    }
+    return dest;
+}
+
+static char *debian_storage_path(const char *suffix) {
+    return build_string("%s/%s%s", debian_destdir(), STORAGE, suffix);
+}
+
+static void collect_entries(const char *rel, array *paths, array *files, array *links, array *md5s, const char *skip_top) {
+    char *dir = (rel && rel[0]) ? strdup(rel) : strdup(".");
+    char **entries = listdir(dir);
+    free(dir);
+    if (!entries) {
+        return;
+    }
+    for (size_t i = 0; entries[i]; i++) {
+        if (strcmp(entries[i], ".") == 0 || strcmp(entries[i], "..") == 0) {
+            free(entries[i]);
+            continue;
+        }
+        if ((!rel || rel[0] == '\0') && skip_top && strcmp(entries[i], skip_top) == 0) {
+            free(entries[i]);
+            continue;
+        }
+        char *path = (rel && rel[0]) ? build_string("%s/%s", rel, entries[i]) : strdup(entries[i]);
+        struct stat st;
+        if (lstat(path, &st) != 0) {
+            free(path);
+            free(entries[i]);
+            continue;
+        }
+        if (paths) {
+            array_add(paths, path);
+        }
+        if (S_ISDIR(st.st_mode)) {
+            collect_entries(path, paths, files, links, md5s, NULL);
+        } else if (S_ISLNK(st.st_mode)) {
+            if (links) {
+                char *target = sreadlink(path);
+                if (target) {
+                    char *line = build_string("%s %s\n", path, target);
+                    if (line) {
+                        array_add(links, line);
+                        free(line);
+                    }
+                    free(target);
+                }
+            }
+        } else if (S_ISREG(st.st_mode)) {
+            if (files || md5s) {
+                char *hash = NULL;
+                if (md5s) {
+                    hash = calculate_md5(path);
+                } else {
+                    hash = calculate_sha1(path);
+                }
+                if (hash) {
+                    char *line = md5s ? build_string("%s  %s\n", hash, path) : build_string("%s %s\n", hash, path);
+                    if (line) {
+                        array_add(md5s ? md5s : files, line);
+                        free(line);
+                    }
+                    free(hash);
+                }
+            }
+        }
+        free(path);
+        free(entries[i]);
+    }
+    free(entries);
+}
+
+static void write_array_file(const char *path, array *lines) {
+    char *data = array_get_string(lines);
+    writefile(path, data ? data : "");
+    free(data);
+}
 
 visible bool deb_extract(const char *package, const char *target) {
-    // 1. extract deb package
+    if (!package || !target) {
+        return false;
+    }
+    create_dir(target);
     Archive *deb = archive_new();
+    if (!deb) {
+        return false;
+    }
     if (!archive_load(deb, package)) {
         archive_unref(deb);
         return false;
@@ -15,47 +142,689 @@ visible bool deb_extract(const char *package, const char *target) {
     archive_set_target(deb, target);
     archive_extract_all(deb);
     archive_unref(deb);
-    // 2. extract package files
+
+    bool status = true;
     char **files = listdir(target);
-    char path[PATH_MAX + 1];
-    char path2[PATH_MAX + 8];
-    for (size_t j = 0; files[j]; j++) {
-        snprintf(path, sizeof(path), "%s/%s", target, files[j]);
-        if (strncmp(files[j], "control.tar.", 12) == 0) {
-            Archive *control = archive_new();
-            if (!archive_load(control, path)) {
-                archive_unref(control);
-                for (size_t k = 0; files[k]; k++) {
-                    free(files[k]);
+    if (!files) {
+        return false;
+    }
+    for (size_t i = 0; files[i]; i++) {
+        bool is_control = strncmp(files[i], "control.tar.", 12) == 0;
+        bool is_data = strncmp(files[i], "data.tar.", 9) == 0;
+        bool is_binary = strcmp(files[i], "debian-binary") == 0;
+        if (!is_control && !is_data && !is_binary) {
+            free(files[i]);
+            continue;
+        }
+        char *path = build_string("%s/%s", target, files[i]);
+        if (is_control || is_data) {
+            Archive *inner = archive_new();
+            if (!inner || !archive_load(inner, path)) {
+                if (inner) {
+                    archive_unref(inner);
                 }
-                free(files);
-                return false;
+                free(path);
+                status = false;
+                break;
             }
-            snprintf(path2, sizeof(path2), "%s/DEBIAN", target);
-            archive_set_target(control, path2);
-            archive_extract_all(control);
-            archive_unref(control);
-            unlink(path);
-        } else if (strncmp(files[j], "data.tar.", 9) == 0) {
-            Archive *data = archive_new();
-            if (!archive_load(data, path)) {
-                archive_unref(data);
-                for (size_t k = 0; files[k]; k++) {
-                    free(files[k]);
-                }
-                free(files);
-                return false;
+            char *inner_target = is_control ? build_string("%s/DEBIAN", target) : strdup(target);
+            create_dir(inner_target);
+            archive_set_target(inner, inner_target);
+            if (is_data) {
+                inner->preserve_perm = true;
             }
-            archive_set_target(data, target);
-            data->preserve_perm = true;
-            archive_extract_all(data);
-            archive_unref(data);
+            archive_extract_all(inner);
+            archive_unref(inner);
+            free(inner_target);
+            if (is_control) {
+                char *md5sums = build_string("%s/DEBIAN/md5sums", target);
+                unlink(md5sums);
+                free(md5sums);
+            }
         }
         unlink(path);
-    }
-    for (size_t k = 0; files[k]; k++) {
-        free(files[k]);
+        free(path);
+        free(files[i]);
     }
     free(files);
+    return status;
+}
+
+visible bool deb_create(const char *path, const char *output) {
+    if (!path || !output) {
+        return false;
+    }
+    char curdir[PATH_MAX];
+    if (!getcwd(curdir, sizeof(curdir))) {
+        return false;
+    }
+    char *src = realpath(path, NULL);
+    if (!src) {
+        warning(_("Debian package directory not found: %s\n"), path);
+        return false;
+    }
+    if (!isdir(src)) {
+        warning(_("Not a directory: %s\n"), src);
+        free(src);
+        return false;
+    }
+    create_dir(output);
+    char *out = realpath(output, NULL);
+    if (!out) {
+        out = strdup(output);
+    }
+    char *debian_dir = build_string("%s/DEBIAN", src);
+    create_dir(debian_dir);
+
+    array *entries = array_new();
+    array *md5s = array_new();
+    array *control_entries = array_new();
+    bool status = false;
+    char *datafile = NULL;
+    char *controlfile = NULL;
+    char *binaryfile = NULL;
+    char *target = NULL;
+
+    if (chdir(src) != 0) {
+        goto deb_create_cleanup;
+    }
+    collect_entries("", entries, NULL, NULL, md5s, "DEBIAN");
+    char *md5_path = build_string("%s/md5sums", debian_dir);
+    write_array_file(md5_path, md5s);
+    free(md5_path);
+
+    datafile = build_string("%s/data.tar.xz", out);
+    char **data_list = array_get(entries, NULL);
+    Archive *data_archive = archive_new();
+    archive_set_type(data_archive, "tar", "xz");
+    archive_write(data_archive, datafile, data_list);
+    archive_unref(data_archive);
+    free_strings(data_list);
+
+    if (chdir(debian_dir) != 0) {
+        goto deb_create_cleanup;
+    }
+    collect_entries("", control_entries, NULL, NULL, NULL, NULL);
+    controlfile = build_string("%s/control.tar.xz", out);
+    char **control_list = array_get(control_entries, NULL);
+    Archive *control_archive = archive_new();
+    archive_set_type(control_archive, "tar", "xz");
+    archive_write(control_archive, controlfile, control_list);
+    archive_unref(control_archive);
+    free_strings(control_list);
+
+    binaryfile = build_string("%s/debian-binary", out);
+    writefile(binaryfile, "2.0\n");
+
+    if (chdir(out) != 0) {
+        goto deb_create_cleanup;
+    }
+    char *base_copy = strdup(src);
+    char *base = basename(base_copy);
+    target = build_string("%s/%s.deb", out, base);
+    char *deb_files[] = { "debian-binary", "control.tar.xz", "data.tar.xz", NULL };
+    Archive *deb_archive = archive_new();
+    archive_set_type(deb_archive, "ar", "none");
+    archive_write(deb_archive, target, deb_files);
+    archive_unref(deb_archive);
+    print(_("Creating debian package to: %s\n"), target);
+    free(base_copy);
+    status = true;
+
+deb_create_cleanup:
+    if (debian_dir) {
+        free(debian_dir);
+    }
+    free(src);
+    if (datafile) {
+        unlink(datafile);
+        free(datafile);
+    }
+    if (controlfile) {
+        unlink(controlfile);
+        free(controlfile);
+    }
+    if (binaryfile) {
+        unlink(binaryfile);
+        free(binaryfile);
+    }
+    free(target);
+    if (out) {
+        free(out);
+    }
+    if (chdir(curdir) != 0) {
+        perror("chdir");
+    }
+    array_unref(entries);
+    array_unref(md5s);
+    array_unref(control_entries);
+    return status;
+}
+
+static array *catalog_cache = NULL;
+
+static void catalog_cache_clear(void) {
+    if (catalog_cache) {
+        array_unref(catalog_cache);
+        catalog_cache = NULL;
+    }
+}
+
+static array *catalog_get_lines(void) {
+    if (catalog_cache) {
+        return catalog_cache;
+    }
+    char *catalog_path = debian_storage_path("debian/catalog");
+    if (!isfile(catalog_path)) {
+        error_add(_("Debian catalog does not found. Please use --update-catalog to update."));
+        error(2);
+        free(catalog_path);
+        return NULL;
+    }
+    char *data = readfile(catalog_path);
+    free(catalog_path);
+    if (!data) {
+        return NULL;
+    }
+    array *lines = array_new();
+    char **parts = split(data, "\n");
+    free(data);
+    if (parts) {
+        for (size_t i = 0; parts[i]; i++) {
+            if (strlen(parts[i]) > 0) {
+                array_add(lines, parts[i]);
+            }
+            free(parts[i]);
+        }
+        free(parts);
+    }
+    catalog_cache = lines;
+    return catalog_cache;
+}
+
+visible char *find_debian_pkgname_from_catalog(const char *fname) {
+    if (!fname) {
+        return strdup("");
+    }
+    char *tmp = strdup(fname);
+    char *sep = strchr(tmp, '|');
+    if (sep) {
+        *sep = '\0';
+    }
+    sep = strstr(tmp, " (");
+    if (sep) {
+        *sep = '\0';
+    }
+    char *name = strip(tmp);
+    free(tmp);
+    if (!name || strlen(name) == 0) {
+        free(name);
+        return strdup("");
+    }
+    array *lines = catalog_get_lines();
+    char *result = NULL;
+    if (lines) {
+        char *needle = build_string(" %s ", name);
+        size_t len = 0;
+        char **items = array_get(lines, &len);
+        for (size_t i = 0; i < len; i++) {
+            char *line = build_string("%s ", items[i]);
+            if (strstr(line, needle)) {
+                char *colon = strchr(items[i], ':');
+                if (colon) {
+                    char *src = calloc(1, (size_t) (colon - items[i]) + 1);
+                    if (src) {
+                        memcpy(src, items[i], (size_t) (colon - items[i]));
+                        result = strip(src);
+                        free(src);
+                    }
+                } else {
+                    result = strip(items[i]);
+                }
+                free(line);
+                if (result) {
+                    break;
+                }
+            } else {
+                free(line);
+            }
+        }
+        free_strings(items);
+        free(needle);
+    }
+    free(name);
+    return result ? result : strdup("");
+}
+
+static bool gzip_decompress_file(const char *src, const char *dst) {
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) {
+        return false;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(out);
+        return false;
+    }
+    if (pid == 0) {
+        int in = open(src, O_RDONLY);
+        if (in < 0) {
+            _exit(1);
+        }
+        if (dup2(in, STDIN_FILENO) < 0 || dup2(out, STDOUT_FILENO) < 0) {
+            _exit(1);
+        }
+        if (in != STDIN_FILENO) {
+            close(in);
+        }
+        if (out != STDOUT_FILENO) {
+            close(out);
+        }
+        execlp("gzip", "gzip", "-dc", NULL);
+        execlp("gunzip", "gunzip", "-c", NULL);
+        _exit(127);
+    }
+    close(out);
+    int status = 0;
+    if (waitpid(pid, &status, 0) < 0) {
+        return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+visible bool debian_update_catalog(void) {
+    char *mirror = strdup(get_value("mirror"));
+    if (!mirror || strlen(mirror) == 0) {
+        free(mirror);
+        mirror = strdup("https://ftp.debian.org/debian/");
+    }
+    size_t mlen = strlen(mirror);
+    while (mlen > 0 && mirror[mlen - 1] == '/') {
+        mirror[--mlen] = '\0';
+    }
+    char *url = build_string("%s/dists/unstable/main/source/Sources.gz", mirror);
+    free(mirror);
+    char *gz_path = build_string("/tmp/.debian-catalog-%ld.gz", (long) getpid());
+    char *raw_path = build_string("/tmp/.debian-catalog-%ld", (long) getpid());
+    bool status = false;
+    char *data = NULL;
+    FILE *out = NULL;
+    char *catalog_dir = NULL;
+    char *catalog_path = NULL;
+    char *src = NULL;
+
+    if (!fetch(url, gz_path)) {
+        warning(_("Failed to fetch debian repository index.\n"));
+        goto debian_update_catalog_cleanup;
+    }
+    if (!gzip_decompress_file(gz_path, raw_path)) {
+        warning(_("Failed to decompress debian repository index.\n"));
+        goto debian_update_catalog_cleanup;
+    }
+    data = readfile(raw_path);
+    if (!data) {
+        warning(_("Failed to read debian repository index.\n"));
+        goto debian_update_catalog_cleanup;
+    }
+    catalog_dir = debian_storage_path("debian/");
+    create_dir(catalog_dir);
+    catalog_path = debian_storage_path("debian/catalog");
+    out = fopen(catalog_path, "w");
+    if (!out) {
+        warning(_("Failed to write debian repository catalog.\n"));
+        goto debian_update_catalog_cleanup;
+    }
+    char *line = data;
+    while (line && *line) {
+        char *newline = strchr(line, '\n');
+        if (newline) {
+            *newline = '\0';
+        }
+        if (startswith(line, "Package:")) {
+            free(src);
+            src = strip(line + 8);
+        } else if (startswith(line, "Binary:") && src) {
+            char *bin = strip(line + 7);
+            if (bin && strlen(bin) > 0) {
+                char *spaced = str_replace(bin, ", ", " ");
+                char *commas = str_replace(spaced, ",", " ");
+                char *cleaned = str_replace(commas, "/", "");
+                char *value = strip(cleaned);
+                if (value && strlen(value) > 0) {
+                    fprintf(out, "%s : %s \n", src, value);
+                }
+                free(value);
+                free(cleaned);
+                free(commas);
+                free(spaced);
+            }
+            free(bin);
+        }
+        line = newline ? newline + 1 : NULL;
+    }
+    catalog_cache_clear();
+    status = true;
+
+debian_update_catalog_cleanup:
+    if (out) {
+        fclose(out);
+    }
+    free(src);
+    free(data);
+    free(catalog_path);
+    free(catalog_dir);
+    unlink(gz_path);
+    unlink(raw_path);
+    free(gz_path);
+    free(raw_path);
+    free(url);
+    return status;
+}
+
+static array *debian_packagename_fix(array *names) {
+    array *result = array_new();
+    char *data = NULL;
+    bool own_data = false;
+    if (isfile("/etc/debian-names.yaml")) {
+        data = readfile("/etc/debian-names.yaml");
+        own_data = true;
+    } else {
+        char *res = readfile(":/debian-names.yaml");
+        if (res && strlen(res) > 0) {
+            data = strdup(res);
+            own_data = true;
+        }
+    }
+    char *area = NULL;
+    if (data && yaml_has_area(data, "debian")) {
+        area = yaml_get_area(data, "debian");
+    }
+    size_t len = 0;
+    char **items = array_get(names, &len);
+    for (size_t i = 0; i < len; i++) {
+        char *key = strip(items[i]);
+        if (!key || strlen(key) == 0) {
+            free(key);
+            continue;
+        }
+        char *fname = NULL;
+        if (area) {
+            char *mapped = yaml_get_value(area, key);
+            if (mapped) {
+                char *trimmed = strip(mapped);
+                free(mapped);
+                if (trimmed && strlen(trimmed) > 0) {
+                    fname = trimmed;
+                } else {
+                    free(trimmed);
+                }
+            }
+        }
+        if (!fname) {
+            fname = strdup(key);
+        }
+        if (startswith(fname, "python3-")) {
+            char *fixed = str_replace(fname, "python3-", "py3-");
+            free(fname);
+            fname = fixed;
+        }
+        if (fname && strlen(fname) > 0) {
+            array_add(result, fname);
+        }
+        free(fname);
+        free(key);
+    }
+    free_strings(items);
+    free(area);
+    if (own_data) {
+        free(data);
+    }
+    array_uniq(result);
+    return result;
+}
+
+visible bool create_debian_metadata(const char *path) {
+    if (!path) {
+        return false;
+    }
+    char *control_path = build_string("%s/DEBIAN/control", path);
+    char *control = NULL;
+    if (isfile(control_path)) {
+        control = readfile(control_path);
+    }
+    if (!control) {
+        warning(_("Debian control file not found: %s\n"), control_path);
+        free(control_path);
+        return false;
+    }
+    array *meta = array_new();
+    array_add(meta, "ymp:\n");
+    array_add(meta, "  package:\n");
+    char *name = NULL;
+    char **lines = split(control, "\n");
+    for (size_t i = 0; lines && lines[i]; i++) {
+        char *colon = strchr(lines[i], ':');
+        if (!colon) {
+            continue;
+        }
+        char *var_raw = calloc(1, (size_t) (colon - lines[i]) + 1);
+        memcpy(var_raw, lines[i], (size_t) (colon - lines[i]));
+        char *var = strip(var_raw);
+        free(var_raw);
+        char *val = strip(colon + 1);
+        if (iseq(var, "Package")) {
+            free(name);
+            name = strdup(val);
+            char *out = build_string("    name: %s\n", val);
+            array_add(meta, out);
+            free(out);
+        } else if (iseq(var, "Version")) {
+            char *out = build_string("    version: %s\n", val);
+            array_add(meta, out);
+            free(out);
+            array_add(meta, "    release: 1\n");
+        } else if (iseq(var, "Description")) {
+            char *out = build_string("    description: %s\n", val);
+            array_add(meta, out);
+            free(out);
+        } else if (iseq(var, "Depends")) {
+            array_add(meta, "    depends:\n");
+            array *deps = array_new();
+            char **parts = split(val, ",");
+            for (size_t d = 0; parts && parts[d]; d++) {
+                char *dep_input = strip(parts[d]);
+                if (!dep_input || strlen(dep_input) == 0) {
+                    free(dep_input);
+                    continue;
+                }
+                char *fdep = find_debian_pkgname_from_catalog(dep_input);
+                if (fdep && strlen(fdep) > 0 && (!name || strcmp(fdep, name) != 0)) {
+                    array_add(deps, fdep);
+                }
+                free(fdep);
+                free(dep_input);
+            }
+            free_strings(parts);
+            array *fixed = debian_packagename_fix(deps);
+            array_unref(deps);
+            size_t dlen = 0;
+            char **fitems = array_get(fixed, &dlen);
+            for (size_t d = 0; d < dlen; d++) {
+                char *out = build_string("      - %s\n", fitems[d]);
+                array_add(meta, out);
+                free(out);
+            }
+            free_strings(fitems);
+            array_unref(fixed);
+        }
+        free(var);
+        free(val);
+    }
+    free_strings(lines);
+    char *arch = build_string("    arch: %s\n", ARCH);
+    array_add(meta, arch);
+    free(arch);
+    array_add(meta, "    unsafe: true\n");
+    array_add(meta, "    group:\n");
+    array_add(meta, "      - debian\n");
+    array_add(meta, "      - unsafe\n");
+
+    char *metadata_path = build_string("%s/metadata.yaml", path);
+    write_array_file(metadata_path, meta);
+    char *debian_dir = build_string("%s/DEBIAN/", path);
+    remove_all(debian_dir);
+    free(debian_dir);
+    free(metadata_path);
+    free(name);
+    array_unref(meta);
+    free(control);
+    free(control_path);
+    return true;
+}
+
+static char *debian_convert_target(const char *file) {
+    char *real = realpath(file, NULL);
+    const char *src = real ? real : file;
+    char *copy = strdup(src);
+    if (endswith(copy, ".deb")) {
+        copy[strlen(copy) - 4] = '\0';
+    }
+    char *target = build_string("%s.ymp", copy);
+    free(copy);
+    free(real);
+    return target;
+}
+
+visible char *debian_convert_package(const char *file) {
+    if (!file) {
+        return NULL;
+    }
+    char *real = realpath(file, NULL);
+    if (!real) {
+        warning(_("Debian package not found: %s\n"), file);
+        return NULL;
+    }
+    char *base_copy = strdup(real);
+    char *base = basename(base_copy);
+    char *build_root = build_string("%s%s", BUILD_DIR, base);
+    free(base_copy);
+    if (isdir(build_root)) {
+        remove_all(build_root);
+    }
+    create_dir(build_root);
+
+    char curdir[PATH_MAX];
+    if (!getcwd(curdir, sizeof(curdir))) {
+        free(real);
+        free(build_root);
+        return NULL;
+    }
+    char *output = build_string("%s/output", build_root);
+    char *metadata_out = build_string("%s/metadata.yaml", build_root);
+    char *metadata_in = build_string("%s/metadata.yaml", output);
+    char *files_out = build_string("%s/files", build_root);
+    char *links_out = build_string("%s/links", build_root);
+    char *datafile = build_string("%s/data.tar.gz", build_root);
+    char *pkgzip = build_string("%s/package.zip", build_root);
+    array *paths = NULL;
+    array *files = NULL;
+    array *links = NULL;
+    char *target = NULL;
+    bool ok = false;
+
+    if (!deb_extract(real, output)) {
+        goto convert_cleanup;
+    }
+    if (!create_debian_metadata(output)) {
+        goto convert_cleanup;
+    }
+    if (!move_file(metadata_in, metadata_out)) {
+        goto convert_cleanup;
+    }
+    if (chdir(output) != 0) {
+        goto convert_cleanup;
+    }
+    paths = array_new();
+    files = array_new();
+    links = array_new();
+    collect_entries("", paths, files, links, NULL, "DEBIAN");
+    write_array_file(files_out, files);
+    write_array_file(links_out, links);
+
+    char **path_list = array_get(paths, NULL);
+    Archive *data_archive = archive_new();
+    archive_set_type(data_archive, "tar", "gzip");
+    archive_write(data_archive, datafile, path_list);
+    archive_unref(data_archive);
+    free_strings(path_list);
+    if (chdir(curdir) != 0) {
+        goto convert_cleanup;
+    }
+
+    char *hash = calculate_sha1(datafile);
+    if (!hash) {
+        goto convert_cleanup;
+    }
+    FILE *meta = fopen(metadata_out, "a");
+    if (meta) {
+        fprintf(meta, "    archive-hash: %s\n", hash);
+        fprintf(meta, "    archive-size: %llu\n", (unsigned long long) filesize(datafile));
+        fclose(meta);
+    }
+    free(hash);
+
+    if (chdir(build_root) != 0) {
+        goto convert_cleanup;
+    }
+    char *zip_files[] = { "metadata.yaml", "files", "links", "data.tar.gz", NULL };
+    Archive *zip_archive = archive_new();
+    archive_set_type(zip_archive, "zip", "none");
+    archive_write(zip_archive, pkgzip, zip_files);
+    archive_unref(zip_archive);
+    if (chdir(curdir) != 0) {
+        goto convert_cleanup;
+    }
+
+    target = debian_convert_target(real);
+    if (target && move_file(pkgzip, target)) {
+        print(_("Creating ymp package to: %s\n"), target);
+        ok = true;
+    } else {
+        free(target);
+        target = NULL;
+    }
+
+convert_cleanup:
+    if (chdir(curdir) != 0) {
+        perror("chdir");
+    }
+    if (paths) {
+        array_unref(paths);
+    }
+    if (files) {
+        array_unref(files);
+    }
+    if (links) {
+        array_unref(links);
+    }
+    free(metadata_in);
+    free(metadata_out);
+    free(output);
+    free(files_out);
+    free(links_out);
+    free(datafile);
+    free(pkgzip);
+    remove_all(build_root);
+    free(build_root);
+    free(real);
+    return ok ? target : NULL;
+}
+
+visible bool debian_convert(const char *file) {
+    char *target = debian_convert_package(file);
+    if (!target) {
+        return false;
+    }
+    free(target);
     return true;
 }

@@ -284,7 +284,7 @@ visible void archive_write(const Archive *data, const char *outname, char **file
     struct archive_entry *entry;
     struct stat st;
     char buff[8192];
-    int len;
+    ssize_t len;
     int fd;
     int e;
 
@@ -311,69 +311,84 @@ visible void archive_write(const Archive *data, const char *outname, char **file
     }
     if (e) {
         error_add("Libarchive error!");
+        archive_write_free(a);
         return;
     }
 
-    archive_write_open_filename(a, outname);
-    entry = NULL;
+    if (archive_write_open_filename(a, outname) != ARCHIVE_OK) {
+        char *error_msg = build_string("Failed to open archive for writing: %s", archive_error_string(a));
+        error_add(error_msg);
+        free(error_msg);
+        archive_write_free(a);
+        return;
+    }
+
     while (*filename) {
         debug("archive write : %s\n", filename[0]);
-        if (!isexists(*filename)) {
+        if (lstat(*filename, &st) != 0) {
+            warning(_("Non-existent entry detected: %s\n"), *filename);
             filename++;
             continue;
         }
-        lstat(*filename, &st);
         entry = archive_entry_new();
         archive_entry_set_pathname(entry, *filename);
-        archive_entry_set_size(entry, st.st_size);
+        archive_entry_set_mtime(entry, st.st_mtime, 0);
+        archive_entry_set_perm(entry, st.st_mode & 07777);
         if (S_ISBLK(st.st_mode)) {
-            /* block device */
             archive_entry_set_filetype(entry, AE_IFBLK);
+            archive_entry_set_size(entry, 0);
         } else if (S_ISCHR(st.st_mode)) {
-            /* character device */
             archive_entry_set_filetype(entry, AE_IFCHR);
+            archive_entry_set_size(entry, 0);
         } else if (S_ISDIR(st.st_mode)) {
-            /* directory */
             archive_entry_set_filetype(entry, AE_IFDIR);
-        } else if (S_ISDIR(st.st_mode)) {
-            /* FIFO/pipe */
+            archive_entry_set_size(entry, 0);
+        } else if (S_ISFIFO(st.st_mode)) {
             archive_entry_set_filetype(entry, AE_IFIFO);
+            archive_entry_set_size(entry, 0);
         } else if (S_ISLNK(st.st_mode)) {
             char link[PATH_MAX];
-            len = readlink(*filename, link, sizeof(link));
+            len = readlink(*filename, link, sizeof(link) - 1);
             if (len < 0) {
                 error_add("Failed to create archive");
+                archive_entry_free(entry);
                 break;
             }
             link[len] = '\0';
             archive_entry_set_filetype(entry, AE_IFLNK);
             archive_entry_set_symlink(entry, link);
+            archive_entry_set_size(entry, 0);
         } else if (S_ISREG(st.st_mode)) {
-            /* regular file */
             archive_entry_set_filetype(entry, AE_IFREG);
+            archive_entry_set_size(entry, st.st_size);
         } else if (S_ISSOCK(st.st_mode)) {
-            /* socket */
             archive_entry_set_filetype(entry, AE_IFSOCK);
+            archive_entry_set_size(entry, 0);
         } else {
-            /* unknown */
             archive_entry_set_filetype(entry, AE_IFREG);
+            archive_entry_set_size(entry, 0);
             error_add("Failed to create archive");
         }
         if (has_error()) {
+            archive_entry_free(entry);
             error(2);
+            archive_write_close(a);
+            archive_write_free(a);
+            return;
         }
-        archive_entry_set_perm(entry, 0644);
         archive_write_header(a, entry);
-        fd = open(*filename, O_RDONLY);
-        len = read(fd, buff, sizeof(buff));
-        while (len > 0) {
-            archive_write_data(a, buff, len);
-            len = read(fd, buff, sizeof(buff));
+        if (S_ISREG(st.st_mode)) {
+            fd = open(*filename, O_RDONLY);
+            if (fd >= 0) {
+                while ((len = read(fd, buff, sizeof(buff))) > 0) {
+                    archive_write_data(a, buff, len);
+                }
+                close(fd);
+            }
         }
-        close(fd);
+        archive_entry_free(entry);
         filename++;
     }
-    archive_entry_free(entry);
     archive_write_close(a);
     archive_write_free(a);
 }

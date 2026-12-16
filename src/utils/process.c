@@ -77,5 +77,11 @@ visible int run_args(char *args[]) {
     } else {
         waitpid(pid, &status, 0);
     }
-    return status;
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return 1;
 }

@@ -272,7 +272,7 @@ visible int quarantine_sync(const char *name) {
         if (chmod(target, 0755)) {
             stat += 1;
         }
-        if (chown(target, 0, 0)) {
+        if (geteuid() == 0 && chown(target, 0, 0)) {
             stat += 1;
         }
         if (stat != 0) {
@@ -294,7 +294,7 @@ visible int quarantine_sync(const char *name) {
             offset++;
         }
         line[offset] = '\0';
-        snprintf(target, sizeof(target), "%s%s", destdir, line);
+        snprintf(target, sizeof(target), "%s/%s", destdir, line);
         debug("file: %s -> %s\n", line + offset + 1, target);
         // create parent directory if not exists
         snprintf(tmp, sizeof(tmp), "%s", target);

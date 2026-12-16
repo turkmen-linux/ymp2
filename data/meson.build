@@ -37,7 +37,8 @@ data = {
     'application-x-ymp.svg'            : get_option('prefix')/ 'share/icons/hicolor/scalable/mimetypes',
     'ymp-mime.xml'                     : get_option('prefix') / 'share/mime/packages/',
     meson.current_build_dir() / 'empty.o': get_option('libdir'),
-    'ymp-extract.desktop'              : get_option('prefix')/ 'share/applications'
+    'ymp-extract.desktop'              : get_option('prefix')/ 'share/applications',
+    'debian-names.yaml'                : get_option('prefix')/ 'etc'
 }
 
 foreach src, target : data
