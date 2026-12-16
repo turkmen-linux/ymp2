@@ -31,7 +31,7 @@ visible void single_instance() {
     if (rc) {
         if (EWOULDBLOCK == errno) {
             close(pid_file);
-            error_add("Another ymp instance is already running");
+            error_add("Another ymp instance is already running\n");
             exit(31);
         }
     }
@@ -83,8 +83,12 @@ visible int run_args(char *args[]) {
         perror("exec failed");
         _exit(EXIT_FAILURE);
     } else if (pid > 0) {
-        waitpid(pid, &status, 0);
+        if (waitpid(pid, &status, 0) < 0) {
+            error_add("Failed to wait for child process\n");
+            return 1;
+        }
     } else {
+        error_add("Failed to create child process\n");
         return 1;
     }
     if (WIFEXITED(status)) {

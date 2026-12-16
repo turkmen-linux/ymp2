@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <sys/types.h>
@@ -81,6 +82,9 @@ static int sysconf_main(char **args) {
             }
             if (rc != 0) {
                 warning(_("Failed to run sysconf: %s\n"), hook_names[i]);
+                char *msg = build_string(_("Failed to run sysconf: %s\n"), hook_names[i]);
+                error_add(msg);
+                free(msg);
             }
             free(hook);
         }

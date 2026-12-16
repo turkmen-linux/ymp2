@@ -74,23 +74,43 @@ static int bootstrap_main(char **args) {
     set_bool("no-sysconf", true);
 
     char *resolv = build_string("%s/etc/resolv.conf", rootfs);
-    copy_file("/etc/resolv.conf", resolv);
+    if (!copy_file("/etc/resolv.conf", resolv)) {
+        char *msg = build_string(_("Failed to copy /etc/resolv.conf to: %s\n"), resolv);
+        error_add(msg);
+        free(msg);
+    }
     free(resolv);
 
     char *sources_file = build_string("%s/sources.list.d/main", storage);
     char *repo_line = build_string("%s\n", repo);
     writefile(sources_file, repo_line);
+    if (!isfile(sources_file)) {
+        char *msg = build_string(_("Failed to write repository source file: %s\n"), sources_file);
+        error_add(msg);
+        free(msg);
+    }
     free(repo_line);
     free(sources_file);
 
     char *restricted_file = build_string("%s/restricted.list", storage);
     writefile(restricted_file, "/data/user\n");
+    if (!isfile(restricted_file)) {
+        char *msg = build_string(_("Failed to write restricted list: %s\n"), restricted_file);
+        error_add(msg);
+        free(msg);
+    }
     free(restricted_file);
 
     char *key_url = str_replace(repo, "$uri", "ymp-index.yaml.asc");
     char *key_file = build_string("%s/tmp/main.asc", rootfs);
     if (fetch(key_url, key_file)) {
-        gpg_add_key(key_file, "main");
+        if (!gpg_add_key(key_file, "main")) {
+            error_add(_("Failed to add repository GPG key: main\n"));
+        }
+    } else {
+        char *msg = build_string(_("Failed to fetch repository GPG key: %s\n"), key_url ? key_url : "");
+        error_add(msg);
+        free(msg);
     }
     unlink(key_file);
     free(key_file);
@@ -103,6 +123,7 @@ static int bootstrap_main(char **args) {
     status = operation_main(global->manager, "repo", repo_args);
     set_bool("update", previous_update);
     if (status != 0) {
+        error_add(_("Repository update failed.\n"));
         set_bool("no-sysconf", sysconf);
         free(repo);
         free(rootfs);
@@ -116,7 +137,10 @@ static int bootstrap_main(char **args) {
         for (size_t i = 0; base_packages[i]; i++) {
             char *metadata = build_string("%s/metadata/%s.yaml", storage, base_packages[i]);
             if (!isfile(metadata)) {
-                warning(_("Package is not satisfied from repository: %s\n"), base_packages[i]);
+                char *msg = build_string(_("Package is not satisfied from repository: %s\n"), base_packages[i]);
+                warning("%s", msg);
+                error_add(msg);
+                free(msg);
                 status = 1;
             }
             free(metadata);
@@ -151,7 +175,11 @@ static int bootstrap_main(char **args) {
             }
         }
         char *cmd[] = { chroot, rootfs, hook, NULL };
-        run_args(cmd);
+        if (run_args(cmd) != 0) {
+            char *msg = build_string(_("Failed to run sysconf hook: %s\n"), hook);
+            error_add(msg);
+            free(msg);
+        }
         free(chroot);
         free(hook);
     }
@@ -160,6 +188,9 @@ static int bootstrap_main(char **args) {
     set_bool("no-sysconf", sysconf);
     if (status == 0) {
         status = operation_main(global->manager, "sysconf", args);
+        if (status != 0) {
+            error_add(_("Sysconf operation failed.\n"));
+        }
     }
 
     free(repo);

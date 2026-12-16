@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/ymp.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -162,6 +163,9 @@ visible void writefile(const char *path, const char *data) {
     FILE *file = fopen(path, "w");
     if (file == NULL) {
         perror("Error opening file");
+        char *msg = build_string("Failed to open file for writing: %s\n", path ? path : "");
+        error_add(msg);
+        free(msg);
         return;
     }
 
@@ -169,6 +173,9 @@ visible void writefile(const char *path, const char *data) {
     size_t written = fwrite(data, sizeof(char), length, file);
     if (written != length) {
         perror("Error writing to file");
+        char *msg = build_string("Failed to write file: %s\n", path ? path : "");
+        error_add(msg);
+        free(msg);
     }
 
     fclose(file);
@@ -215,6 +222,7 @@ visible char *getoutput_unshare(char *argv[], int flags) {
         ret = calloc(bufsize, sizeof(char));
         if (!ret) {
             perror("Memory allocation error");
+            error_add("Failed to allocate memory for command output\n");
             close(pipefd[0]);
             int status;
             wait(&status);
@@ -233,6 +241,7 @@ visible char *getoutput_unshare(char *argv[], int flags) {
                 char *tmp = realloc(ret, bufsize);
                 if (!tmp) {
                     perror("Memory reallocation error");
+                    error_add("Failed to reallocate memory for command output\n");
                     free(ret);
                     close(pipefd[0]);
                     int status;
@@ -272,6 +281,9 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
     // Check if the source file is a symlink
     if (lstat(sourceFile, &statbuf) < 0) {
         perror("Error getting file status");
+        char *msg = build_string("Failed to access source file: %s\n", sourceFile ? sourceFile : "");
+        error_add(msg);
+        free(msg);
         return false;
     }
 
@@ -281,12 +293,18 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
         ssize_t len = readlink(sourceFile, target, sizeof(target) - 1);
         if (len < 0) {
             perror("Error reading symlink");
+            char *msg = build_string("Failed to read symbolic link: %s\n", sourceFile ? sourceFile : "");
+            error_add(msg);
+            free(msg);
             return false;
         }
         target[len] = '\0';
         // Create a symbolic link
         if (symlink(target, destFile) == -1) {
             perror("Error creating symlink");
+            char *msg = build_string("Failed to create symbolic link: %s\n", destFile ? destFile : "");
+            error_add(msg);
+            free(msg);
             return false;
         }
         return true;
@@ -296,6 +314,9 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
     source = open(sourceFile, O_RDONLY);
     if (source < 0) {
         perror("Error opening source file");
+        char *msg = build_string("Failed to open source file: %s\n", sourceFile ? sourceFile : "");
+        error_add(msg);
+        free(msg);
         return false;
     }
 
@@ -313,6 +334,9 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
     dest = open(destFile, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
     if (dest < 0) {
         perror("Error opening destination file");
+        char *msg = build_string("Failed to open destination file: %s\n", destFile ? destFile : "");
+        error_add(msg);
+        free(msg);
         close(source);
         return false;
     }
@@ -322,6 +346,9 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
         ssize_t written = write(dest, buffer, bytesRead);
         if (written < 0) {
             perror("Error writing file");
+            char *msg = build_string("Failed to write destination file: %s\n", destFile ? destFile : "");
+            error_add(msg);
+            free(msg);
             close(source);
             close(dest);
             return false;
@@ -394,6 +421,9 @@ visible bool move_file(const char *src, const char *dest) {
             unlink(src);
         } else {
             perror("Failed to move file!");
+            char *msg = build_string("Failed to move file: %s -> %s\n", src ? src : "", dest ? dest : "");
+            error_add(msg);
+            free(msg);
             return false;
         }
     }

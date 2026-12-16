@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <utils/array.h>
 #include <utils/string.h>
 
@@ -23,20 +24,30 @@ visible char *readfile(const char *path) {
     FILE *file = fopen(path, "r");
     if (!file) {
         perror("Failed to open file");
+        char *msg = build_string("Failed to open file: %s\n", path ? path : "");
+        error_add(msg);
+        free(msg);
         return NULL;
     }
 
     fseek(file, 0, SEEK_END);
     long length = ftell(file);
+    if (length < 0) {
+        error_add("Failed to determine file size\n");
+        goto readfile_err;
+    }
     fseek(file, 0, SEEK_SET);
 
-    char *data = calloc(length + 1, sizeof(char));
+    char *data = calloc((size_t) length + 1, sizeof(char));
     if (!data) {
         goto readfile_err;
     }
     long read_items = fread(data, 1, length, file);
     if (read_items != length) {
         perror("Failed to read the complete file");
+        char *msg = build_string("Failed to read file: %s\n", path ? path : "");
+        error_add(msg);
+        free(msg);
         free(data);
         goto readfile_err;
     }

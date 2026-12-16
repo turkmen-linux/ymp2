@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/package.h>
@@ -120,6 +121,10 @@ visible void repository_load_from_index(Repository *repo, const char *index) {
     if (data) {
         repository_load_from_data(repo, data);
         free(data);
+    } else {
+        char *msg = build_string(_("Failed to read repository index: %s\n"), index);
+        error_add(msg);
+        free(msg);
     }
 }
 
@@ -130,6 +135,10 @@ visible void repository_load_from_data(Repository *repo, const char *data) {
     }
     // Get URI
     char *inner = yaml_get_area(data, "index");
+    if (!inner) {
+        error_add(_("Invalid repository index: missing index area.\n"));
+        return;
+    }
     repo->name = yaml_get_value(inner, "name");
     char *tmp = NULL;
     if (repo->name && strlen(repo->name) > 0) {

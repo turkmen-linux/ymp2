@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <utils/color.h>
@@ -15,13 +16,22 @@
 static int key_add(char **args) {
     char *name = get_value("name");
     if (strlen(name) == 0) {
-        color_print(BOLD, COLOR_RED, "Key name is not defined.\n");
+        error_add(_("Key name is not defined.\n"));
         return 1;
     }
     if (!args[0] || !isfile(args[0]) || !endswith(args[0], ".asc")) {
-        return 0;
+        char *msg = build_string(_("Invalid key file: %s\n"), args[0] ? args[0] : "");
+        error_add(msg);
+        free(msg);
+        return 1;
     }
-    return gpg_add_key(args[0], name) ? 0 : 1;
+    if (!gpg_add_key(args[0], name)) {
+        char *msg = build_string(_("Failed to add key: %s\n"), args[0]);
+        error_add(msg);
+        free(msg);
+        return 1;
+    }
+    return 0;
 }
 
 static int key_remove(char **args) {
@@ -33,6 +43,10 @@ static int key_remove(char **args) {
             unlink(dest);
         } else {
             warning(_("Key not found: %s\n"), args[i]);
+            char *msg = build_string(_("Key not found: %s\n"), args[i]);
+            error_add(msg);
+            free(msg);
+            status = 1;
         }
         free(dest);
     }

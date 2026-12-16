@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/dependency.h>
@@ -47,6 +48,9 @@ static int remove_package(Package *pi) {
             fclose(files);
         if (links)
             fclose(links);
+        char *msg = build_string(_("Failed to open package file list for: %s\n"), pi->name ? pi->name : "");
+        error_add(msg);
+        free(msg);
         free(files_path);
         free(links_path);
         free(metadata_path);
@@ -108,6 +112,9 @@ static int remove_package(Package *pi) {
         if (unlink(items[i]) < 0) {
             char *err = build_string("Failed to remove %s", items[i]);
             perror(err);
+            char *msg = build_string(_("Failed to remove file: %s\n"), items[i]);
+            error_add(msg);
+            free(msg);
             free(err);
             status = 1;
             goto free_remove_package;
@@ -119,12 +126,15 @@ static int remove_package(Package *pi) {
     // remove files links metadata
     if (unlink(files_path) < 0) {
         perror("Failed to remove file list");
+        error_add(_("Failed to remove package file list.\n"));
     }
     if (unlink(links_path) < 0) {
         perror("Failed to remove symlink list");
+        error_add(_("Failed to remove package symlink list.\n"));
     }
     if (unlink(metadata_path) < 0) {
         perror("Failed to remove metadata");
+        error_add(_("Failed to remove package metadata.\n"));
     }
 free_remove_package:
     if (items) {

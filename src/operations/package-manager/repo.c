@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/package.h>
@@ -28,15 +29,24 @@ static int repo_update_op(const char *uri, const char *repo_name) {
     debug("update: %s => %s\n", name, target);
     int status = 0;
     if (!fetch(metadata, target)) {
+        char *msg = build_string(_("Failed to fetch repository index: %s\n"), metadata);
+        error_add(msg);
+        free(msg);
         status = 1;
         goto repo_update_op_free;
     }
     if (!get_bool("ignore-gpg")) {
         if (!fetch(metadata_gpg, target_gpg)) {
+            char *msg = build_string(_("Failed to fetch repository signature: %s\n"), metadata_gpg);
+            error_add(msg);
+            free(msg);
             status = 1;
             goto repo_update_op_free;
         }
         if (!verify_file(target, keyring)) {
+            char *msg = build_string(_("GPG verification failed for repository: %s\n"), repo_name);
+            error_add(msg);
+            free(msg);
             status = 1;
             goto repo_update_op_free;
         }
@@ -65,6 +75,9 @@ static int repo_update() {
         }
         char *repo_data = readfile(repo_file_path);
         if (repo_data == NULL) {
+            char *msg = build_string(_("Failed to read repository file: %s\n"), repo_file_path);
+            error_add(msg);
+            free(msg);
             free(repo_file_path);
             free(repos[r]);
             continue;
@@ -100,6 +113,9 @@ static int repo_add(const char *uri) {
     char *repo_path = build_string("%s/%s", sources_path, name);
     FILE *f = fopen(repo_path, "w");
     if (f == NULL) {
+        char *msg = build_string(_("Failed to open repository file for writing: %s\n"), repo_path);
+        error_add(msg);
+        free(msg);
         status = 1;
         goto repo_add_free;
     }
@@ -130,6 +146,9 @@ static int repo_index_op(char *file, PkgIndex *i) {
     }
     char *metadata = archive_readfile(a, "metadata.yaml");
     if (!metadata) {
+        char *msg = build_string(_("Failed to read package metadata: %s\n"), file);
+        error_add(msg);
+        free(msg);
         status = 1;
         goto repo_index_op_free;
     }
@@ -182,7 +201,7 @@ static void move_packages(const char *path) {
 static int repo_index(const char *path) {
     const char *name = get_value("name");
     if (strlen(name) < 1) {
-        color_print(BOLD, COLOR_RED, "Repository name is undefined. Use --name=xxx\n");
+        error_add(_("Repository name is undefined. Use --name=xxx\n"));
         return 1;
     }
     if (get_bool("move")) {
@@ -214,7 +233,10 @@ static int repo_index(const char *path) {
     snprintf(index_path, sizeof(index_path), "%s/ymp-index.yaml", path);
     FILE *f = fopen(index_path, "w");
     if (!f) {
+        char *msg = build_string(_("Failed to open repository index for writing: %s\n"), index_path);
         perror("Failed to open file:");
+        error_add(msg);
+        free(msg);
         status = 1;
         goto repo_index_free;
     }
@@ -232,12 +254,17 @@ static int repo_index(const char *path) {
     }
     char *repicent = get_value("repicent");
     if (strlen(repicent) < 1) {
-        color_print(BOLD, COLOR_RED, "Failed to set GPG representative.\n");
+        error_add(_("Failed to set GPG representative.\n"));
         status = 1;
         goto repo_index_free;
     }
     set_gpg_repicent(repicent);
-    gpg_sign_file(index_path);
+    if (!gpg_sign_file(index_path)) {
+        char *msg = build_string(_("Failed to sign repository index: %s\n"), index_path);
+        error_add(msg);
+        free(msg);
+        status = 1;
+    }
 repo_index_free:
     if (f) {
         fclose(f);
@@ -263,6 +290,9 @@ static int repo_del() {
     char *name = str_replace(get_value("name"), "/", "-");
     char *repo_path = build_string("%s/%s/sources.list.d/", get_value("DESTDIR"), STORAGE, name);
     if (!isfile(repo_path)) {
+        char *msg = build_string(_("Repository not found: %s\n"), name);
+        error_add(msg);
+        free(msg);
         status = 1;
         goto repo_del_free;
     }

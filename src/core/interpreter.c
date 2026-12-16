@@ -459,7 +459,7 @@ visible int run_script(const char *script) {
                     if (iflevel == 0)
                         goto found_endif;
                 }
-                char *syntax_err = build_string("syntax error at line %d : endif missing", cur);
+                char *syntax_err = build_string("syntax error at line %d : endif missing\n", cur);
                 error_add(syntax_err);
                 free(syntax_err);
                 error(1);

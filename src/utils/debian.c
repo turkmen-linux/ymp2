@@ -128,14 +128,19 @@ static void write_array_file(const char *path, array *lines) {
 
 visible bool deb_extract(const char *package, const char *target) {
     if (!package || !target) {
+        error_add(_("Debian package and target directory must be specified.\n"));
         return false;
     }
     create_dir(target);
     Archive *deb = archive_new();
     if (!deb) {
+        error_add(_("Failed to allocate archive for Debian package.\n"));
         return false;
     }
     if (!archive_load(deb, package)) {
+        char *msg = build_string(_("Failed to load Debian package: %s\n"), package);
+        error_add(msg);
+        free(msg);
         archive_unref(deb);
         return false;
     }
@@ -146,6 +151,9 @@ visible bool deb_extract(const char *package, const char *target) {
     bool status = true;
     char **files = listdir(target);
     if (!files) {
+        char *msg = build_string(_("Failed to list target directory: %s\n"), target);
+        error_add(msg);
+        free(msg);
         return false;
     }
     for (size_t i = 0; files[i]; i++) {
@@ -160,6 +168,9 @@ visible bool deb_extract(const char *package, const char *target) {
         if (is_control || is_data) {
             Archive *inner = archive_new();
             if (!inner || !archive_load(inner, path)) {
+                char *msg = build_string(_("Failed to load Debian archive entry: %s\n"), path);
+                error_add(msg);
+                free(msg);
                 if (inner) {
                     archive_unref(inner);
                 }
@@ -196,19 +207,27 @@ visible bool deb_extract(const char *package, const char *target) {
 
 visible bool deb_create(const char *path, const char *output) {
     if (!path || !output) {
+        error_add(_("Debian package directory and output directory must be specified.\n"));
         return false;
     }
     char curdir[PATH_MAX];
     if (!getcwd(curdir, sizeof(curdir))) {
+        error_add(_("Failed to determine current directory.\n"));
         return false;
     }
     char *src = realpath(path, NULL);
     if (!src) {
         warning(_("Debian package directory not found: %s\n"), path);
+        char *msg = build_string(_("Debian package directory not found: %s\n"), path);
+        error_add(msg);
+        free(msg);
         return false;
     }
     if (!isdir(src)) {
         warning(_("Not a directory: %s\n"), src);
+        char *msg = build_string(_("Not a directory: %s\n"), src);
+        error_add(msg);
+        free(msg);
         free(src);
         return false;
     }
@@ -230,6 +249,9 @@ visible bool deb_create(const char *path, const char *output) {
     char *target = NULL;
 
     if (chdir(src) != 0) {
+        char *msg = build_string(_("Failed to change directory to: %s\n"), src);
+        error_add(msg);
+        free(msg);
         goto deb_create_cleanup;
     }
     collect_entries("", entries, NULL, NULL, md5s, "DEBIAN");
@@ -246,6 +268,9 @@ visible bool deb_create(const char *path, const char *output) {
     free_strings(data_list);
 
     if (chdir(debian_dir) != 0) {
+        char *msg = build_string(_("Failed to change directory to: %s\n"), debian_dir);
+        error_add(msg);
+        free(msg);
         goto deb_create_cleanup;
     }
     collect_entries("", control_entries, NULL, NULL, NULL, NULL);
@@ -261,6 +286,9 @@ visible bool deb_create(const char *path, const char *output) {
     writefile(binaryfile, "2.0\n");
 
     if (chdir(out) != 0) {
+        char *msg = build_string(_("Failed to change directory to: %s\n"), out);
+        error_add(msg);
+        free(msg);
         goto deb_create_cleanup;
     }
     char *base_copy = strdup(src);
@@ -320,7 +348,7 @@ static array *catalog_get_lines(void) {
     }
     char *catalog_path = debian_storage_path("debian/catalog");
     if (!isfile(catalog_path)) {
-        error_add(_("Debian catalog does not found. Please use --update-catalog to update."));
+        error_add(_("Debian catalog does not found. Please use --update-catalog to update.\n"));
         error(2);
         free(catalog_path);
         return NULL;
@@ -459,15 +487,18 @@ visible bool debian_update_catalog(void) {
 
     if (!fetch(url, gz_path)) {
         warning(_("Failed to fetch debian repository index.\n"));
+        error_add(_("Failed to fetch debian repository index.\n"));
         goto debian_update_catalog_cleanup;
     }
     if (!gzip_decompress_file(gz_path, raw_path)) {
         warning(_("Failed to decompress debian repository index.\n"));
+        error_add(_("Failed to decompress debian repository index.\n"));
         goto debian_update_catalog_cleanup;
     }
     data = readfile(raw_path);
     if (!data) {
         warning(_("Failed to read debian repository index.\n"));
+        error_add(_("Failed to read debian repository index.\n"));
         goto debian_update_catalog_cleanup;
     }
     catalog_dir = debian_storage_path("debian/");
@@ -476,6 +507,9 @@ visible bool debian_update_catalog(void) {
     out = fopen(catalog_path, "w");
     if (!out) {
         warning(_("Failed to write debian repository catalog.\n"));
+        char *msg = build_string(_("Failed to write debian repository catalog: %s\n"), catalog_path);
+        error_add(msg);
+        free(msg);
         goto debian_update_catalog_cleanup;
     }
     char *line = data;
@@ -591,6 +625,7 @@ static array *debian_packagename_fix(array *names) {
 
 visible bool create_debian_metadata(const char *path) {
     if (!path) {
+        error_add(_("Debian package path must be specified.\n"));
         return false;
     }
     char *control_path = build_string("%s/DEBIAN/control", path);
@@ -600,6 +635,9 @@ visible bool create_debian_metadata(const char *path) {
     }
     if (!control) {
         warning(_("Debian control file not found: %s\n"), control_path);
+        char *msg = build_string(_("Debian control file not found: %s\n"), control_path);
+        error_add(msg);
+        free(msg);
         free(control_path);
         return false;
     }
@@ -706,11 +744,15 @@ static char *debian_convert_target(const char *file) {
 
 visible char *debian_convert_package(const char *file) {
     if (!file) {
+        error_add(_("Debian package file must be specified.\n"));
         return NULL;
     }
     char *real = realpath(file, NULL);
     if (!real) {
         warning(_("Debian package not found: %s\n"), file);
+        char *msg = build_string(_("Debian package not found: %s\n"), file);
+        error_add(msg);
+        free(msg);
         return NULL;
     }
     char *base_copy = strdup(real);
@@ -724,6 +766,7 @@ visible char *debian_convert_package(const char *file) {
 
     char curdir[PATH_MAX];
     if (!getcwd(curdir, sizeof(curdir))) {
+        error_add(_("Failed to determine current directory.\n"));
         free(real);
         free(build_root);
         return NULL;
@@ -748,9 +791,15 @@ visible char *debian_convert_package(const char *file) {
         goto convert_cleanup;
     }
     if (!move_file(metadata_in, metadata_out)) {
+        char *msg = build_string(_("Failed to move Debian metadata file to: %s\n"), metadata_out);
+        error_add(msg);
+        free(msg);
         goto convert_cleanup;
     }
     if (chdir(output) != 0) {
+        char *msg = build_string(_("Failed to change directory to: %s\n"), output);
+        error_add(msg);
+        free(msg);
         goto convert_cleanup;
     }
     paths = array_new();
@@ -767,11 +816,13 @@ visible char *debian_convert_package(const char *file) {
     archive_unref(data_archive);
     free_strings(path_list);
     if (chdir(curdir) != 0) {
+        error_add(_("Failed to restore working directory.\n"));
         goto convert_cleanup;
     }
 
     char *hash = calculate_sha1(datafile);
     if (!hash) {
+        error_add(_("Failed to calculate Debian package archive hash.\n"));
         goto convert_cleanup;
     }
     FILE *meta = fopen(metadata_out, "a");
@@ -779,10 +830,13 @@ visible char *debian_convert_package(const char *file) {
         fprintf(meta, "    archive-hash: %s\n", hash);
         fprintf(meta, "    archive-size: %llu\n", (unsigned long long) filesize(datafile));
         fclose(meta);
+    } else {
+        error_add(_("Failed to append archive information to Debian metadata.\n"));
     }
     free(hash);
 
     if (chdir(build_root) != 0) {
+        error_add(_("Failed to change to Debian build directory.\n"));
         goto convert_cleanup;
     }
     char *zip_files[] = { "metadata.yaml", "files", "links", "data.tar.gz", NULL };
@@ -791,6 +845,7 @@ visible char *debian_convert_package(const char *file) {
     archive_write(zip_archive, pkgzip, zip_files);
     archive_unref(zip_archive);
     if (chdir(curdir) != 0) {
+        error_add(_("Failed to restore working directory.\n"));
         goto convert_cleanup;
     }
 
@@ -799,6 +854,13 @@ visible char *debian_convert_package(const char *file) {
         print(_("Creating ymp package to: %s\n"), target);
         ok = true;
     } else {
+        if (target) {
+            char *msg = build_string(_("Failed to move converted package to: %s\n"), target);
+            error_add(msg);
+            free(msg);
+        } else {
+            error_add(_("Failed to determine output package path.\n"));
+        }
         free(target);
         target = NULL;
     }

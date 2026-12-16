@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/ymp.h>
 #include <curl/curl.h>
 #include <utils/fetcher.h>
@@ -45,6 +46,7 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
 
     if (!fetch) {
         perror("calloc");
+        error_add(_("Failed to allocate download context.\n"));
         return false;
     }
 
@@ -59,6 +61,7 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
     if (fetch->curl) {
         char *dir = strdup(path);
         if (!dir) {
+            error_add(_("Failed to allocate download path.\n"));
             curl_easy_cleanup(fetch->curl);
             free(fetch);
             return false;
@@ -70,6 +73,9 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
         fetch->fp = fopen(path, "wb");
         if (fetch->fp == NULL) {
             perror("Failed to open file");
+            char *msg = build_string(_("Failed to open file for writing: %s\n"), path);
+            error_add(msg);
+            free(msg);
             curl_easy_cleanup(fetch->curl);
             free(fetch);
             return false;
@@ -99,6 +105,9 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
         fetch->res = curl_easy_perform(fetch->curl);
         if (fetch->res != CURLE_OK) {
             print(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
+            char *msg = build_string(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
+            error_add(msg);
+            free(msg);
             fclose(fetch->fp);
             curl_slist_free_all(chunk);
             free(useragent);
@@ -122,6 +131,9 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
         return true;
     }
 
+    if (!fetch->curl) {
+        error_add(_("Failed to initialize downloader.\n"));
+    }
     free(fetch);
     return false;
 }

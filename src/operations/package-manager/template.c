@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/ymp.h>
 #include <utils/array.h>
 #include <utils/file.h>
@@ -65,6 +66,7 @@ static int template_main(char **args) {
     char *name = str_or_def("name", "");
     if (strlen(name) == 0) {
         warning(_("Variable '%s' is not defined. Please use --%s\n"), "name", "name");
+        error_add(_("Variable 'name' is not defined. Please use --name\n"));
         free(name);
         return 1;
     }

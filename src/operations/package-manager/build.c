@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/ymp.h>
 #include <data/build.h>
 #include <utils/file.h>
@@ -39,12 +40,16 @@ static int build(void **args) {
                 args[i] = git_path;
             } else {
                 warning(_("Failed to fetch git repository\n"));
+                error_add(_("Failed to fetch git repository.\n"));
                 args[i] = orig_arg;
                 return 1;
             }
         }
         char *cache = build_source_from_path(args[i]);
         if (!cache) {
+            char *msg = build_string(_("Failed to create source from path: %s\n"), args[i]);
+            error_add(msg);
+            free(msg);
             args[i] = orig_arg;
             free(git_path);
             return 1;
@@ -52,6 +57,9 @@ static int build(void **args) {
         char *spkg = create_package(cache);
         char *sname = ympbuild_source_filename(args[i]);
         if (!sname) {
+            char *msg = build_string(_("Failed to determine source package filename for: %s\n"), args[i]);
+            error_add(msg);
+            free(msg);
             free(spkg);
             free(cache);
             args[i] = orig_arg;
@@ -64,6 +72,9 @@ static int build(void **args) {
         }
         debug("Bulid cache %s\n", cache);
         if (!isdir(cache)) {
+            char *msg = build_string(_("Build directory is invalid: %s\n"), cache);
+            error_add(msg);
+            free(msg);
             free(spkg);
             free(sname);
             free(target_sfile);
@@ -74,6 +85,7 @@ static int build(void **args) {
         }
         char *fbuild = build_binary_from_path(cache);
         if (fbuild == NULL) {
+            error_add(_("Failed to build binary package.\n"));
             free(spkg);
             free(sname);
             free(target_sfile);
@@ -87,8 +99,12 @@ static int build(void **args) {
         char *pname = ympbuild_package_filename(args[i]);
         char *target_pfile = pname ? build_string("%s/%s", target, pname) : NULL;
         create_dir(target);
-        if (pkg && target_pfile) {
-            (void) move_file(pkg, target_pfile);
+        if (!pkg || !target_pfile) {
+            error_add(_("Failed to create binary package.\n"));
+        } else if (!move_file(pkg, target_pfile)) {
+            char *msg = build_string(_("Failed to move package to: %s\n"), target_pfile);
+            error_add(msg);
+            free(msg);
         }
         free(fbuild);
         free(spkg);

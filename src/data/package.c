@@ -101,7 +101,7 @@ visible bool package_load_from_file(Package *pkg, const char *path) {
     debug("Package load from file: %s\n", path);
     // Check if the specified path is a valid file
     if (!isfile(path)) {
-        char *error_msg = build_string("Failed to load package archive %s", path);
+        char *error_msg = build_string("Failed to load package archive %s\n", path ? path : "");
         error_add(error_msg);
         free(error_msg);
         return false;  // Exit if the file does not exist
@@ -109,13 +109,16 @@ visible bool package_load_from_file(Package *pkg, const char *path) {
 
     // 1. Load the archive from the specified file path
     if (!archive_load(pkg->archive, path)) {
+        char *error_msg = build_string("Failed to load package archive %s\n", path ? path : "");
+        error_add(error_msg);
+        free(error_msg);
         return false;
     }
 
     // Read the metadata from the archive
     pkg->metadata = archive_readfile(pkg->archive, "metadata.yaml");
     if (pkg->metadata == NULL) {
-        error_add("Failed to load metadata");
+        error_add("Failed to load metadata\n");
         return false;  // Exit if metadata loading fails
     }
 
@@ -140,7 +143,7 @@ visible bool package_load_from_file(Package *pkg, const char *path) {
         free((char *) pkg->metadata);
         pkg->metadata = tmp_metadata;
     } else {
-        error_add("Metadata is invalid");  // Handle invalid metadata
+        error_add("Metadata is invalid\n");  // Handle invalid metadata
         return false;
     }
     return package_load_from_metadata(pkg, pkg->metadata, pkg->is_source);
@@ -148,6 +151,7 @@ visible bool package_load_from_file(Package *pkg, const char *path) {
 
 visible bool package_load_from_metadata(Package *pkg, const char *metadata, bool is_source) {
     if (!pkg) {
+        error_add("Invalid package\n");
         return false;
     }
     pkg->is_source = is_source;
@@ -156,14 +160,14 @@ visible bool package_load_from_metadata(Package *pkg, const char *metadata, bool
         // 3. Read the list of files from the archive
         pkg->files = archive_readfile(pkg->archive, "files");
         if (pkg->files == NULL) {
-            error_add("Failed to load file list");  // Handle failure to load file list
+            error_add("Failed to load file list\n");  // Handle failure to load file list
             return false;                           // Exit if file list loading fails
         }
 
         // Read the list of symlinks from the archive
         pkg->links = archive_readfile(pkg->archive, "links");
         if (pkg->links == NULL) {
-            error_add("Failed to load link list");  // Handle failure to load link list
+            error_add("Failed to load link list\n");  // Handle failure to load link list
             return false;                           // Exit if link list loading fails
         }
     }
@@ -189,6 +193,7 @@ visible bool package_load_from_metadata(Package *pkg, const char *metadata, bool
 
 visible bool package_download(Package *p, const char *repo_uri) {
     if (!p || !p->metadata || !repo_uri) {
+        error_add("Invalid package download request\n");
         return false;
     }
     // Generate download URI
@@ -197,6 +202,7 @@ visible bool package_download(Package *p, const char *repo_uri) {
     char *uri = str_replace(repo_uri, "$uri", uri_val ? uri_val : "");
     free(uri_val);
     if (!uri) {
+        error_add("Failed to construct package download URI\n");
         return false;
     }
     // Download file into cache
@@ -208,6 +214,11 @@ visible bool package_download(Package *p, const char *repo_uri) {
     p->path = build_string("%s/%s/packages/%s", destdir, STORAGE, base);
     // Fetch package
     bool status = fetch(uri, p->path);
+    if (!status) {
+        char *msg = build_string("Failed to fetch package: %s\n", uri);
+        error_add(msg);
+        free(msg);
+    }
     // Cleanup
     free(pkgname);
     free(uri);
@@ -277,6 +288,9 @@ visible bool package_extract(Package *pkg) {
     if (is_unsafe) {
         warning(_("Package %s is marked as unsafe.\n"), pkg->name);
         if (strcmp(get_value("unsafe"), "true") != 0) {
+            char *msg = build_string("Package is marked as unsafe: %s\n", pkg->name ? pkg->name : "");
+            error_add(msg);
+            free(msg);
             return false;
         }
     }
@@ -374,6 +388,9 @@ visible bool package_extract(Package *pkg) {
             // Compare the calculated hash with the expected hash
             if (!hash || !yaml_hash || !iseq(hash, yaml_hash)) {
                 warning(_("Package archive hash mismatch: Expected '%s', Received '%s'\n"), yaml_hash ? yaml_hash : "", hash ? hash : "");
+                char *msg = build_string("Package archive hash mismatch: expected '%s', received '%s'\n", yaml_hash ? yaml_hash : "", hash ? hash : "");
+                error_add(msg);
+                free(msg);
                 free(hash);
                 free(yaml_hash);
                 free(file);
@@ -393,6 +410,9 @@ visible bool package_extract(Package *pkg) {
             // Create a new archive object for the data file
             Archive *data = archive_new();
             if (!data || !archive_load(data, file)) {  // Load the data file into the archive
+                char *msg = build_string("Failed to load package data archive: %s\n", file);
+                error_add(msg);
+                free(msg);
                 if (data) {
                     archive_unref(data);
                 }
@@ -488,7 +508,7 @@ visible bool package_load_from_installed(Package *pkg, const char *name) {
         free((char *) pkg->metadata);
         pkg->metadata = tmp_meta;
     } else {
-        error_add("Metadata is invalid");  // Handle invalid metadata
+        error_add("Metadata is invalid\n");  // Handle invalid metadata
     }
     // load virtual installed package
     package_load_from_metadata(pkg, pkg->metadata, pkg->is_source);

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/operations.h>
 #include <core/variable.h>
 #include <core/ymp.h>
@@ -105,8 +106,12 @@ int visible operation_main(OperationManager *manager, const char *name, void *ar
     int status = 1;
     OperationManagerPriv *priv = (OperationManagerPriv *) manager->priv_data;
     Operation op = get_operation_by_name(manager, name);
-    if (!op.call)
+    if (!op.call) {
+        char *msg = build_string("Invalid operation name: %s\n", name);
+        error_add(msg);
+        free(msg);
         return status;
+    }
     if ((strcmp(name, "help") != 0) && get_bool("help")) {
         char *fargs[] = { op.name, NULL };
         return operation_main(manager, (char *) "help", (void *) fargs);
@@ -122,6 +127,9 @@ int visible operation_main(OperationManager *manager, const char *name, void *ar
     set_value("OPERATION", "");
     (void) umask(u);
     priv->running = false;
+    if (status > 0 && has_error()) {
+        error(status);
+    }
     if (status > 0) {
     operation_main_on_error:
         warning(_("Operation failed: %s (exited with code %d)\n"), op.name, status);

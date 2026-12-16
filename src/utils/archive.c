@@ -72,7 +72,7 @@ static void archive_load_archive(Archive *data) {
     archive_read_support_filter_all(data->archive);
     archive_read_support_format_all(data->archive);
     if (archive_read_open_filename(data->archive, data->archive_path, 10240) != ARCHIVE_OK) {
-        char *error_msg = build_string("Failed to open archive: %s", archive_error_string(data->archive));
+        char *error_msg = build_string("Failed to open archive: %s\n", archive_error_string(data->archive));
         error_add(error_msg);
         free(error_msg);
         archive_read_free(data->archive);
@@ -147,7 +147,7 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
         return;
     }
     if (data->target_path == NULL) {
-        error_add("Archive target path is not set");
+        error_add("Archive target path is not set\n");
         error(3);
         return;
     }
@@ -191,7 +191,7 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
             const char *link_target = archive_entry_symlink(entry);
             if (link_target != NULL) {
                 if (symlink(link_target, target_file) != 0) {
-                    char *error_msg = build_string("Failed to create symbolic link: %s -> %s", target_file, link_target);
+                    char *error_msg = build_string("Failed to create symbolic link: %s -> %s\n", target_file, link_target);
                     error_add(error_msg);
                     free(error_msg);
                     free(target_file);
@@ -205,7 +205,7 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
         } else if (S_ISREG(mode)) {
             FILE *file = fopen(target_file, "wb");
             if (file == NULL) {
-                char *error_msg = build_string("Failed to open file for writing: %s", target_file);
+                char *error_msg = build_string("Failed to open file for writing: %s\n", target_file);
                 error_add(error_msg);
                 free(error_msg);
                 free(target_file);
@@ -259,14 +259,14 @@ visible char *archive_readfile(Archive *data, const char *file_path) {
         size_t size = archive_entry_size(entry);
         ret = (char *) calloc(1, size + 1);
         if (ret == NULL) {
-            char *error_msg = build_string("Memory allocation failed");
+            char *error_msg = build_string("Memory allocation failed\n");
             error_add(error_msg);
             free(error_msg);
             break;
         }
         ssize_t bytes_read = archive_read_data(data->archive, ret, size);
         if (bytes_read < 0) {
-            char *error_msg = build_string("Failed to read file: %s", archive_error_string(data->archive));
+            char *error_msg = build_string("Failed to read file: %s\n", archive_error_string(data->archive));
             error_add(error_msg);
             free(error_msg);
             free(ret);
@@ -336,13 +336,13 @@ visible void archive_write(const Archive *data, const char *outname, char **file
         e = (archive_write_set_format_zip(a) != ARCHIVE_OK);
     }
     if (e) {
-        error_add("Libarchive error!");
+        error_add("Libarchive error!\n");
         archive_write_free(a);
         return;
     }
 
     if (archive_write_open_filename(a, outname) != ARCHIVE_OK) {
-        char *error_msg = build_string("Failed to open archive for writing: %s", archive_error_string(a));
+        char *error_msg = build_string("Failed to open archive for writing: %s\n", archive_error_string(a));
         error_add(error_msg);
         free(error_msg);
         archive_write_free(a);
@@ -376,7 +376,7 @@ visible void archive_write(const Archive *data, const char *outname, char **file
             char link[PATH_MAX];
             len = readlink(*filename, link, sizeof(link) - 1);
             if (len < 0) {
-                error_add("Failed to create archive");
+                error_add("Failed to create archive\n");
                 archive_entry_free(entry);
                 break;
             }
@@ -393,7 +393,7 @@ visible void archive_write(const Archive *data, const char *outname, char **file
         } else {
             archive_entry_set_filetype(entry, AE_IFREG);
             archive_entry_set_size(entry, 0);
-            error_add("Failed to create archive");
+            error_add("Failed to create archive\n");
         }
         if (has_error()) {
             archive_entry_free(entry);

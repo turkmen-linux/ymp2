@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/dependency.h>
@@ -27,9 +28,17 @@ static int download_cb(Package *p, int num) {
     debug("download %d %s\n", num, r->uri);
     if (!package_download(p, r->uri)) {
         print(_("Download failed for: %s\n"), p->name);
+        char *msg = build_string(_("Download failed for: %s\n"), p->name);
+        error_add(msg);
+        free(msg);
         return 1;
     }
-    package_load_from_file(p, p->path);
+    if (!package_load_from_file(p, p->path)) {
+        char *msg = build_string(_("Failed to load downloaded package: %s\n"), p->path);
+        error_add(msg);
+        free(msg);
+        return 1;
+    }
     return 0;
 }
 
@@ -38,6 +47,9 @@ static int install_cb(Package *p, int num) {
     print(_("Installing: %s\n"), p->name);
     if (!package_extract(p)) {
         print(_("Installation failed for: %s\n"), p->name);
+        char *msg = build_string(_("Installation failed for: %s\n"), p->name);
+        error_add(msg);
+        free(msg);
         return 1;
     }
     if (get_bool("sync-single")) {
@@ -61,6 +73,9 @@ static void install_schedule(char *name, jobs *download_jobs, jobs *install_jobs
             if (p) {
                 package_unref(p);
             }
+            char *msg = build_string(_("Failed to load package file: %s\n"), name);
+            error_add(msg);
+            free(msg);
             return;
         }
         jobs_add(install_jobs, (callback) install_local_cb, p, (void *) 1);
@@ -103,6 +118,7 @@ static int install_main(char **args) {
             }
         }
         if (!has_local) {
+            error_add(_("No repositories configured and no local package specified.\n"));
             array_unref(scheduled);
             scheduled = NULL;
             return 2;
@@ -155,11 +171,15 @@ static int install_main(char **args) {
 
     // Quarantine validate and sync
     if (!quarantine_validate()) {
+        error_add(_("Quarantine validation failed.\n"));
         status = 1;
     }
     const char *ldconfig[] = { "/sbin/ldconfig", NULL };
     if (status == 0 && strcmp(get_value("DESTDIR"), "/") == 0 && geteuid() == 0) {
         status = run_args((char **) ldconfig);
+        if (status != 0) {
+            error_add(_("Failed to run ldconfig.\n"));
+        }
     }
 
 install_main_free:

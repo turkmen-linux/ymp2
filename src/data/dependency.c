@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 #include <core/logger.h>
+#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/repository.h>
@@ -89,15 +90,17 @@ static void resolve_dependency_fn(char *name, bool emerge) {
     }
 
     // Iterate through the repositories to find the package
+    bool found = false;
     for (size_t i = 0; repos[i]; i++) {
         Package *p = repository_get(repos[i], name, emerge);  // Get the package from the repository
-        if (!p || !p->dependencies) {
+        if (!p) {
             continue;  // If the package is not found, continue to the next repository
         }
+        found = true;
 
         depth++;  // Increase the depth for the current package
         // Recursively resolve dependencies for each dependency of the package
-        for (size_t j = 0; p->dependencies[j]; j++) {
+        for (size_t j = 0; p->dependencies && p->dependencies[j]; j++) {
             resolve_dependency_fn(p->dependencies[j], emerge);
         }
         depth--;  // Decrease the depth after processing all dependencies
@@ -116,6 +119,11 @@ static void resolve_dependency_fn(char *name, bool emerge) {
         // Add the resolved package to the list of resolved packages
         resolved[resolved_count] = p;
         resolved_count++;
+    }
+    if (!found) {
+        char *msg = build_string(_("Package is not satisfied from repository: %s\n"), name);
+        error_add(msg);
+        free(msg);
     }
 }
 
@@ -143,6 +151,9 @@ static void resolve_reverse_dependency_fn(char *name) {
     Package *pkg = package_new();
     if (!package_load_from_installed(pkg, name)) {
         warning(_("Package is not installed: %s\n"), name);
+        char *msg = build_string(_("Package is not installed: %s\n"), name);
+        error_add(msg);
+        free(msg);
         package_unref(pkg);
         return;
     }
@@ -248,6 +259,7 @@ visible Repository **resolve_begin() {
     }
     if (j == 0) {
         warning(_("Repository list is empty.\n"));
+        error_add(_("Repository list is empty.\n"));
         for (size_t k = 0; dirs[k]; k++) {
             free(dirs[k]);
         }
@@ -314,6 +326,7 @@ visible Package **resolve_dependency(char *name) {
     size_t begin_time = get_epoch();
     if (repos == NULL) {
         print(_("Failed to resolve dependencies.\n"));
+        error_add(_("Failed to resolve dependencies.\n"));
         return NULL;  // Dont resolve package if repository list is empty
     }
     if (resolved != NULL) {
