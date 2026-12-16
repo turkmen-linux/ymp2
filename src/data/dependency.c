@@ -3,11 +3,11 @@
 #include <stdlib.h>
 
 #include <core/logger.h>
-#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/repository.h>
 #include <utils/array.h>
+#include <utils/error.h>
 #include <utils/file.h>
 #include <utils/process.h>
 #include <utils/string.h>
@@ -278,7 +278,7 @@ visible Repository **resolve_begin() {
             continue;
         }
         char *index = build_string("%s/%s", repodir, dirs[i]);
-        repos[j] = repository_new();                  // Create a new repository instance
+        repos[j] = repository_new();  // Create a new repository instance
         if (repos[j]) {
             repository_load_from_index(repos[j], index);  // Load the repository data
         }
@@ -343,7 +343,7 @@ visible Package **resolve_dependency(char *name) {
     if (cache) {
         array_unref(cache);
     }
-    cache = array_new();                         // Create a new array for caching resolved packages
+    cache = array_new();  // Create a new array for caching resolved packages
 
     resolve_dependency_fn(name, !get_bool("no-emerge"));  // Resolve dependencies recursively
     resolved[resolved_count] = NULL;                      // NULL terminate the resolved list
@@ -368,7 +368,7 @@ visible Package **resolve_reverse_dependency(char *name) {
     if (cache) {
         array_unref(cache);
     }
-    cache = array_new();                         // Create a new array for caching resolved packages
+    cache = array_new();  // Create a new array for caching resolved packages
     info(_("Reverse dependencies resolved in %d µs\n"), get_epoch() - begin_time);
     resolve_reverse_dependency_fn(name);
     resolved[resolved_count] = NULL;

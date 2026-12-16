@@ -97,7 +97,8 @@ typedef struct {
  *     fprintf(stderr, "Failed to initialize ymp\n");
  *     return 1;
  * }
- * ymp_add(ymp, "print", "Hello World");
+ * char *args[] = { "Hello World", NULL };
+ * ymp_add(ymp, "print", args);
  * ymp_run(ymp);
  * ymp_unref(ymp);
  * @endcode
@@ -125,8 +126,8 @@ Ymp* ymp_init();
  *
  * @code
  * Ymp *ymp = ymp_init();
- * ymp_add(ymp, "print", "Hello");
- * ymp_add(ymp, "print", "World");
+ * char *args[] = { "Hello World", NULL };
+ * ymp_add(ymp, "print", args);
  * ymp_run(ymp);
  * ymp_unref(ymp);
  * @endcode
@@ -150,7 +151,8 @@ void ymp_add(Ymp* ymp, const char* name, void* args);
  *             early termination.
  * @code
  * Ymp *ymp = ymp_init();
- * ymp_add(ymp, "install", "curl");
+ * char *args[] = { "curl", NULL };
+ * ymp_add(ymp, "install", args);
  * int rc = ymp_run(ymp);
  * ymp_unref(ymp);
  * return rc;

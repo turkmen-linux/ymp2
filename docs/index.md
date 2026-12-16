@@ -1,34 +1,104 @@
 # Ymp Source Code Documentation
 
 ## Introduction
-This project is structured to facilitate the development and management of a software application. Below is an overview of the directory structure and the purpose of each directory.
+
+ymp2 is a C implementation of the ymp package manager. The code base is
+split into a reusable `libymp` library, a command-line front end, package
+management operations and dynamically loaded plugins.
+
+The command-line executable installed by Meson is `ymp-cli`. It can also run
+an ympsh script passed as its first argument.
 
 ## Project Structure
 
-- **core**: Contains the core components of the application, including the command-line interface, interpreter, logger, operations, and variable management.
+- **src/core**: Core components:
+  - `cli.c` — command-line entry point and script execution
+  - `ymp.c` — `Ymp` context, operation queue and plugin loading
+  - `operations.c` — operation registry and execution
+  - `interpreter.c` — command-line parsing and ympsh script interpreter
+  - `variable.c` — runtime variable store
+  - `logger.c` — logging and output helpers
 
-- **data**: Responsible for handling data-related functionalities such as building, managing dependencies, and package management.
+- **src/data**: Package management data model:
+  - `package.c` — package loading, downloading and extraction
+  - `repository.c` — repository index loading and URI resolution
+  - `dependency.c` — dependency, reverse-dependency and group resolution
+  - `quarantine.c` — staged package validation and synchronization
+  - `build.c` — ympbuild processing, source fetching and package creation
 
-- **operations**: Divided into two subdirectories:
-  - **package-manager**: Contains functionalities related to package management, including building, installing, and listing packages.
-  - **utility**: Provides utility functions for printing and managing set/get operations.
+- **src/operations**:
+  - **package-manager**: `bootstrap`, `build`, `clean`, `info`, `install`,
+    `key`, `list`, `remove`, `repo`, `search`, `template`
+  - **utility**: `dialog`, `exec`, `help`, `print`, `revdep-rebuild`,
+    `set`/`get`/`eq`, `shell`, `sysconf`
 
-- **start**: Contains assembly files for different architectures (aarch64, arm, i686, x86_64) to support platform-specific initialization.
+- **src/utils**: Reusable helpers for archives, hashing, fetching, files,
+  strings, YAML, GPG, Debian packages, sandboxing, jobs, processes and
+  terminal interaction.
 
-- **utils**: A collection of utility functions and modules for various tasks such as error handling, file operations, string manipulation, and YAML processing.
+- **src/start**: Assembly start files for supported architectures
+  (aarch64, arm, i686, x86_64).
 
-- **ctx.c.in**: A template file that may be used for context-related configurations or initializations.
+- **include**: Public headers installed with `libymp` (`core`, `data`,
+  `utils`) and the Vala binding `ymp.vapi`.
 
-## YMP Data Structure
-The YMP data structure consists of:
-- **Package**: Represents individual software packages.
-- **Repository**: Contains available packages.
-- **YMP Build**: Manages the build process for packages.
-- **Dependency**: Manages package dependencies.
-- **Quarantine**: Holds packages that are not ready for installation.
+- **plugin**: Dynamically loaded operations: `brainfuck`, `debian`,
+  `extract`, `fetch`, `hello`, `httpd` and `sandbox`.
+
+- **data**: Runtime resources embedded into the binaries or installed with
+  the package, including `ympbuild-header.sh`, `debian-names.yaml`, the
+  bash completion file, MIME/desktop files and `ymp.pc.in`.
+
+- **po**: gettext translation sources (`ymp.pot` and `tr.po`).
+
+- **docs**: Markdown documentation and Doxygen configuration.
+
+- **examples**: Example programs for the library, plugins and utilities.
 
 ## Components
-- **YMP CLI**: Command-line interface for managing packages and operations.
-- **YMP Shell (ympsh)**: Interactive shell for executing YMP commands.
-- **YMP Operation Manager**: Core component that handles operations such as install, remove, build, and index.
 
+- **YMP CLI (`ymp-cli`)**: Parses command-line arguments, applies generic
+  `--variable=value` options and dispatches an operation or runs a script.
+- **libymp**: Shared library exposing `Ymp`, operations, variables, package
+  and utility APIs for C, C++ and Vala programs.
+- **Operation Manager**: Registers operations and aliases, checks minimum
+  argument counts, sets the `OPERATION` variable and reports errors.
+- **Interpreter (ympsh)**: Executes ympsh scripts with variable expansion,
+  conditionals, loops, labels and `read`/`exit`. Scripts are run through
+  `ymp-cli shell FILE...` or `ymp-cli FILE`.
+- **Plugin Loader**: Scans the configured plugin directory for `.so` files
+  and calls each plugin's `plugin_init(Ymp *)` when `PLUGIN_SUPPORT` is
+  enabled.
+- **Storage**: Installed package data, repository indexes, caches, keys and
+  quarantine state live under `${DESTDIR}${STORAGE}`. The default `STORAGE`
+  is `/var/lib/ymp/`.
+- **Build directory**: Builds use `/tmp/ymp-build/` by default, with source
+  caches under `/tmp/ymp-build/cache/` and per-build directories named by
+  the MD5 of the `ympbuild` file.
+
+## Documentation Map
+
+- [operations.md](operations.md) — command-line conventions, operations and
+  plugin operations
+- [configuration.md](configuration.md) — variables, storage layout and
+  environment
+- [ympbuild.md](ympbuild.md) — ympbuild file syntax and build behavior
+- [ympfile.md](ympfile.md) — `.ymp` package and repository index formats
+- [ympshell.md](ympshell.md) — ympsh script syntax
+- [sysconf.md](sysconf.md) — sysconf hook mechanism
+- [libymp.md](libymp.md) — compiling programs against libymp
+- [plugin.md](plugin.md) — writing and installing plugins
+
+## Generating API Documentation
+
+When Doxygen is available and Meson is configured with `-Ddocs=true`, the
+`doxygen` target generates HTML and man pages from `include/` and `docs/`
+into the build directory:
+
+```shell
+meson setup build -Ddocs=true
+ninja -C build
+```
+
+See the Meson options in the top-level [Readme.md](../Readme.md) for
+library, plugin, translation and example build options.

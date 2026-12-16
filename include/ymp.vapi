@@ -8,5 +8,8 @@ public class Ymp {
 
     // Executes operations on items in the Ymp queue.
     public int run();
+
+    // Releases the Ymp structure and its resources.
+    public void unref();
 }
 

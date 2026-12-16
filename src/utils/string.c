@@ -8,8 +8,8 @@
 #include <string.h>
 
 #include <core/logger.h>
-#include <utils/error.h>
 #include <utils/array.h>
+#include <utils/error.h>
 #include <utils/string.h>
 
 extern char *resource(const char *path);

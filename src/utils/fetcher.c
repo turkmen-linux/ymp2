@@ -6,9 +6,9 @@
 #include <string.h>
 
 #include <core/logger.h>
-#include <utils/error.h>
 #include <core/ymp.h>
 #include <curl/curl.h>
+#include <utils/error.h>
 #include <utils/fetcher.h>
 #include <utils/file.h>
 #include <utils/string.h>

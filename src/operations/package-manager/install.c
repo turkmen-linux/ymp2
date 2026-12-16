@@ -5,13 +5,13 @@
 #include <unistd.h>
 
 #include <core/logger.h>
-#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/dependency.h>
 #include <data/quarantine.h>
 #include <data/repository.h>
 #include <utils/array.h>
+#include <utils/error.h>
 #include <utils/file.h>
 #include <utils/jobs.h>
 #include <utils/process.h>

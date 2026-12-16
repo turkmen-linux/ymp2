@@ -4,11 +4,11 @@
 #include <string.h>
 
 #include <core/logger.h>
-#include <utils/error.h>
 #include <core/operations.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <sys/stat.h>
+#include <utils/error.h>
 #include <utils/string.h>
 
 typedef struct {
@@ -71,7 +71,7 @@ Operation visible get_operation_by_name(OperationManager *manager, const char *n
             free(alias);
         }
     }
-    return (Operation){ 0 };
+    return (Operation) { 0 };
 }
 
 void visible operation_register(OperationManager *manager, Operation new_op) {

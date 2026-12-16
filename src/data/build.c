@@ -79,8 +79,12 @@ visible char *ympbuild_package_filename(const char *path) {
     char *release = ympbuild_get_value(ymp, "release");
     char *ret = NULL;
     if (!name || !version || !release) {
-        free(name); free(version); free(release);
-        free(ymp->ctx); free(ymp); free(ympfile);
+        free(name);
+        free(version);
+        free(release);
+        free(ymp->ctx);
+        free(ymp);
+        free(ympfile);
         return NULL;
     }
     size_t total_size = strlen(name) + strlen(version) + strlen(release) + strlen(ARCH) + 10;
@@ -124,8 +128,12 @@ visible char *ympbuild_source_filename(const char *path) {
     char *release = ympbuild_get_value(ymp, "release");
     char *ret = NULL;
     if (!name || !version || !release) {
-        free(name); free(version); free(release);
-        free(ymp->ctx); free(ymp); free(ympfile);
+        free(name);
+        free(version);
+        free(release);
+        free(ymp->ctx);
+        free(ymp);
+        free(ympfile);
         return NULL;
     }
     size_t total_size = strlen(name) + strlen(version) + strlen(release) + 20;
@@ -709,7 +717,7 @@ static void generate_metadata(ympbuild *ymp, bool is_source) {
                     }
                     free(deps[j]);  // Free each dependency string
                 }
-                free(deps);      // Free the array of dependencies
+                free(deps);  // Free the array of dependencies
             }
             free(flags[i]);  // Free each flag string
         }

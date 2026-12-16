@@ -1,5 +1,5 @@
 PROJECT_NAME           = "Ymp"
-INPUT                  = ../docs ../include
+INPUT                  = @INPUT@
 OUTPUT_DIRECTORY       = @OUTPUT@
 GENERATE_HTML          = YES
 GENERATE_TREEVIEW      = YES

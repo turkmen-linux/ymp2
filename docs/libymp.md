@@ -1,69 +1,106 @@
-# Compilation Projects Using libymp
+# Using libymp
 
-This document provides detailed instructions on how to compile source code that utilizes the **libymp** library. It covers the necessary steps, compiler flags, and linking requirements to ensure successful compilation.
+`libymp` is the shared library behind `ymp-cli`. The Meson `library`
+option (enabled by default) builds and installs `libymp`, installs the
+public headers from `include/` and generates the `ymp.pc` pkg-config file.
 
 ## Prerequisites
-Before compiling your source code with **libymp**, ensure that you have:
-- The **libymp** library installed on your system (refer to the building documentation for installation steps).
-- A compatible C compiler (e.g., **GCC**, **Clang**).
-- The development headers for **libymp** available in your include path.
 
-## Compilation Steps
-Follow these steps to compile your source code that uses the **libymp** library:
+- `libymp` and its development headers installed
+- A C (or C++) compiler and pkg-config
+- Link-time dependencies: libarchive, libcurl, OpenSSL and ncurses (the
+  pkg-config file records the ymp link flags; the system libraries must be
+  installed)
 
-1. **Include the libymp Header**:  
-   At the beginning of your source file, include the **libymp** header:
-   ```c
-   #include <core/ymp.h>
-   ```
+## Compiling a Program
 
-2. **Compile the Source Code**:  
-   Use the following command to compile your source code. Replace `your_source_file.c` with the name of your source file:
-   ```bash
-   gcc -o your_program your_source_file.c $(pkg-config --cflags --libs ymp)
-   ```
-   Here, `$(pkg-config --cflags --libs ymp)` automatically retrieves the necessary compiler flags and linking options for the **libymp** library (the pkg-config file is installed as `ymp.pc`).
+Include the main header and link with pkg-config:
 
-3. **Run the Compiled Program**:  
-   After successful compilation, you can run your program:
-   ```bash
-   ./your_program
-   ```
+```c
+#include <core/ymp.h>
 
-## Example Compilation
-Here’s a complete example of compiling a simple program that uses **libymp**:
+int main(void) {
+    Ymp *ymp = ymp_init();
+    if (ymp == NULL) {
+        return 1;
+    }
 
-- **Source Code (example.c)**:
-   ```c
-   #include <core/ymp.h>
+    char *args[] = { "Hello from libymp!", NULL };
+    ymp_add(ymp, "print", args);
 
-   int main() {
-       Ymp *ymp = ymp_init();
-       if (ymp == NULL) {
-           return 1;
-       }
-       char *args[] = { "Hello from libymp!", NULL };
-       ymp_add(ymp, "print", args);
-       int status = ymp_run(ymp);
-       ymp_unref(ymp);
-       return status;
-   }
-   ```
+    int status = ymp_run(ymp);
+    ymp_unref(ymp);
+    return status;
+}
+```
 
-- **Compilation Command**:
-   ```bash
-   gcc -o example example.c $(pkg-config --cflags --libs ymp)
-   ```
+```shell
+gcc -o example example.c $(pkg-config --cflags --libs ymp)
+./example
+```
 
-- **Running the Program**:
-   ```bash
-   ./example
-   ```
+To compile against a build tree without installing, point pkg-config at the
+generated build data directory (for example
+`PKG_CONFIG_PATH=build/data pkg-config --cflags --libs ymp`).
 
-## Troubleshooting Compilation Issues
-If you encounter issues during compilation, consider the following:
-- Ensure that the **libymp** library is correctly installed and accessible.
-- Check for any missing header files or libraries.
-- Verify that you are using the correct compiler flags.
-- Review any error messages for clues about what went wrong.
+The pkg-config file defines `-Dvisible=__attribute__((visibility("default")))`
+for shared-library API declarations and links with `-lymp`.
 
+## API Overview
+
+- `Ymp *ymp_init(void)` — initializes the global context, operation manager,
+  variables, built-in operations and (when enabled) plugins. Returns `NULL`
+  on allocation failure.
+- `void ymp_add(Ymp *ymp, const char *name, void *args)` — appends an
+  operation to the queue. `args` must point to a NULL-terminated `char **`
+  array that remains valid until `ymp_run()` completes.
+- `int ymp_run(Ymp *ymp)` — executes queued operations in order and returns
+  the last status; execution stops early on a positive status.
+- `void ymp_unref(Ymp *ymp)` — frees the context, its variables, operations
+  and queue.
+
+The `Ymp` structure exposes `manager` (`OperationManager *`) and `variables`
+(`VariableManager *`) for direct use.
+
+`include/core/variable.h` provides the variable manager API:
+`variable_manager_new()`, `variable_manager_unref()`,
+`variable_set_value()`, `variable_set_value_read_only()`,
+`variable_get_value()` and `variable_get_names()`. The operation API is in
+`include/core/operations.h`; see [plugin.md](plugin.md) for registering new
+operations.
+
+Error handling helpers are declared in `include/utils/error.h`
+(`error_add()`, `error()`, `has_error()`), and `core/ymp.h` also provides
+`try`/`catch`/`throw` macros around the global `exception` context.
+
+Headers are organized under `core/`, `data/` and `utils/`. Examples for the
+library, package/build data structures and utility helpers are in
+`examples/`.
+
+## C++, Vala and Examples
+
+C++ programs include ymp headers inside `extern "C"`:
+
+```cpp
+#include <core/ymp.h>
+
+int main() {
+    Ymp *ymp = ymp_init();
+    char *args[] = { (char *) "hello world", nullptr };
+    ymp_add(ymp, "print", args);
+    int status = ymp_run(ymp);
+    ymp_unref(ymp);
+    return status;
+}
+```
+
+A Vala binding is provided as `include/ymp.vapi` (`Ymp.init()`,
+`ymp.add(name, args)`, `ymp.run()`, `ymp.unref()`). The Meson
+`misc-langs` option builds the C++ and Vala examples when those toolchains
+are available.
+
+## API Documentation
+
+When Doxygen is installed and `-Ddocs=true` is configured, the `doxygen`
+Meson target generates HTML and man documentation from the headers in
+`include/` and the Markdown files in `docs/`.

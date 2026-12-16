@@ -161,14 +161,14 @@ visible bool package_load_from_metadata(Package *pkg, const char *metadata, bool
         pkg->files = archive_readfile(pkg->archive, "files");
         if (pkg->files == NULL) {
             error_add("Failed to load file list\n");  // Handle failure to load file list
-            return false;                           // Exit if file list loading fails
+            return false;                             // Exit if file list loading fails
         }
 
         // Read the list of symlinks from the archive
         pkg->links = archive_readfile(pkg->archive, "links");
         if (pkg->links == NULL) {
             error_add("Failed to load link list\n");  // Handle failure to load link list
-            return false;                           // Exit if link list loading fails
+            return false;                             // Exit if link list loading fails
         }
     }
 

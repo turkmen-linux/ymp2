@@ -6,12 +6,12 @@
 #include <string.h>
 
 #include <core/logger.h>
-#include <utils/error.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/package.h>
 #include <data/repository.h>
 #include <utils/color.h>
+#include <utils/error.h>
 #include <utils/fetcher.h>
 #include <utils/file.h>
 #include <utils/string.h>
