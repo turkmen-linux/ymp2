@@ -276,6 +276,7 @@ visible void resolve_end(Repository **frepos) {
         repository_unref(frepos[i]);
     }
     free(frepos);  // Free the repository pointer array
+    repos = NULL;
     // Free packages not owned by any repository (created by resolve_reverse_dependency_fn)
     if (resolved) {
         for (size_t i = 0; i < resolved_count; i++) {

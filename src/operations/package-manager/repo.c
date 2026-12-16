@@ -31,13 +31,15 @@ static int repo_update_op(const char *uri, const char *repo_name) {
         status = 1;
         goto repo_update_op_free;
     }
-    if (!fetch(metadata_gpg, target_gpg)) {
-        status = 1;
-        goto repo_update_op_free;
-    }
-    if (!verify_file(target, keyring)) {
-        status = 1;
-        goto repo_update_op_free;
+    if (!get_bool("ignore-gpg")) {
+        if (!fetch(metadata_gpg, target_gpg)) {
+            status = 1;
+            goto repo_update_op_free;
+        }
+        if (!verify_file(target, keyring)) {
+            status = 1;
+            goto repo_update_op_free;
+        }
     }
 repo_update_op_free:
     // free memory

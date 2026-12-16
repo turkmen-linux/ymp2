@@ -1,4 +1,5 @@
 #include <config.h>
+#include <libgen.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@
 #include <utils/file.h>
 #include <utils/gpg.h>
 #include <utils/process.h>
+#include <utils/string.h>
 
 static char *gpg_repicent;
 
@@ -36,6 +38,38 @@ visible bool gpg_export_file(const char *path) {
     char *args[] = { gpg, "--armor", "--export", "-o", gpg_repicent, (char *) path, NULL };
     bool status = (0 == run_args(args));
     free(gpg);
+    return status;
+}
+
+visible bool gpg_add_key(const char *path, const char *name) {
+    if (!path || !name || !isfile(path) || !endswith(path, ".asc")) {
+        return false;
+    }
+    char *destdir = get_value("DESTDIR");
+    char *gpgdir = build_string("%s/%s/gpg", destdir, STORAGE);
+    create_dir(gpgdir);
+    chmod(gpgdir, 0700);
+    char *path_copy = strdup(path);
+    char *base = basename(path_copy);
+    char *target = build_string("%s/%s", gpgdir, base);
+    bool status = copy_file(path, target);
+    if (status) {
+        char *args[] = { "gpg", "--dearmor", target, NULL };
+        status = (0 == run_args(args));
+    }
+    char *dearmored = build_string("%s.gpg", target);
+    char *final_key = build_string("%s/%s.gpg", gpgdir, name);
+    if (status && isfile(dearmored)) {
+        status = move_file(dearmored, final_key);
+    } else {
+        status = false;
+    }
+    unlink(target);
+    free(final_key);
+    free(dearmored);
+    free(target);
+    free(path_copy);
+    free(gpgdir);
     return status;
 }
 

@@ -126,11 +126,23 @@ visible void repository_load_from_data(Repository *repo, const char *data) {
     // Get URI
     char *inner = yaml_get_area(data, "index");
     repo->name = yaml_get_value(inner, "name");
-    char *repo_uri_file = build_string("%s/%s/sources.list.d/%s", get_value("DESTDIR"), STORAGE, repo->name);
-    char *tmp = readfile(repo_uri_file);
-    repo->uri = strip(tmp);
+    char *tmp = NULL;
+    if (repo->name && strlen(repo->name) > 0) {
+        char *repo_uri_file = build_string("%s/%s/sources.list.d/%s", get_value("DESTDIR"), STORAGE, repo->name);
+        if (isfile(repo_uri_file)) {
+            tmp = readfile(repo_uri_file);
+        }
+        free(repo_uri_file);
+    }
+    if (!tmp) {
+        char *fallback_file = build_string("%s/%s/sources.list.d/main", get_value("DESTDIR"), STORAGE);
+        if (isfile(fallback_file)) {
+            tmp = readfile(fallback_file);
+        }
+        free(fallback_file);
+    }
+    repo->uri = tmp ? strip(tmp) : strdup("");
     free(tmp);
-    free(repo_uri_file);
     // Load packages
     repository_load_data(repo, inner, true);
     repository_load_data(repo, inner, false);

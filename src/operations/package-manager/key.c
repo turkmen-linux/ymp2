@@ -8,27 +8,20 @@
 #include <core/ymp.h>
 #include <utils/color.h>
 #include <utils/file.h>
+#include <utils/gpg.h>
 #include <utils/process.h>
 #include <utils/string.h>
 
 static int key_add(char **args) {
-    int status = 0;
     char *name = get_value("name");
-    char *destdir = get_value("DESTDIR");
     if (strlen(name) == 0) {
         color_print(BOLD, COLOR_RED, "Key name is not defined.\n");
         return 1;
     }
-    char *file = args[0];
-    char *dest = build_string("%s/%s/gpg/%s.asc", destdir, STORAGE, name);
-    if (isfile(file)) {
-        copy_file(file, dest);
-        char *cmd[] = { "gpg", "--dearmor", dest, NULL };
-        status = run_args(cmd);
-        unlink(dest);
+    if (!args[0] || !isfile(args[0]) || !endswith(args[0], ".asc")) {
+        return 0;
     }
-    free(dest);
-    return status;
+    return gpg_add_key(args[0], name) ? 0 : 1;
 }
 
 static int key_remove(char **args) {

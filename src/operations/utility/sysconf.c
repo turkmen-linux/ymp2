@@ -1,10 +1,15 @@
+#include <config.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include <core/logger.h>
+#include <core/variable.h>
 #include <core/ymp.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <utils/array.h>
 #include <utils/environment.h>
 #include <utils/file.h>
 #include <utils/process.h>
@@ -12,36 +17,89 @@
 
 static int sysconf_main(char **args) {
     (void) args;
+    if (geteuid() != 0 || get_bool("no-sysconf")) {
+        return 0;
+    }
     const char *destdir = get_value("DESTDIR");
+    char *sysconfdir = build_string("%s/etc/sysconf.d/", destdir);
+    array *hooks = array_new();
+    char **entries = listdir(sysconfdir);
+    for (size_t i = 0; entries && entries[i]; i++) {
+        if (entries[i][0] == '.') {
+            free(entries[i]);
+            continue;
+        }
+        char *host = build_string("%s%s", sysconfdir, entries[i]);
+        bool is_hook = isfile(host);
+        free(host);
+        if (!is_hook) {
+            free(entries[i]);
+            continue;
+        }
+        array_add(hooks, entries[i]);
+        char *state = build_string("%s/%s/sysconf/%s", destdir, STORAGE, entries[i]);
+        create_dir(state);
+        free(state);
+        free(entries[i]);
+    }
+    free(entries);
+    free(sysconfdir);
+    size_t hook_count = 0;
+    char **hook_names = array_get(hooks, &hook_count);
+    array_unref(hooks);
+
+    fflush(NULL);
     pid_t pid = fork();
     if (pid == 0) {
-        char *sysconfdir = build_string("%s/etc/sysconf.d/", destdir);
         clear_env();
         setenv("PATH", "/sbin:/bin:/usr/sbin:/usr/bin", 1);
         setenv("OPERATION", get_value("OPERATION"), 1);
-        char **sc = listdir(sysconfdir);
-        if (strlen(destdir) > 0 && strcmp(destdir, "/") != 0) {
-            int rc = chroot(destdir);
-            if (rc < 0) {
-                warning(_("Failed to chroot: %s\n"), destdir);
-                exit(1);
+        bool in_chroot = strcmp(destdir, "/") != 0;
+        char *chroot_cmd = in_chroot ? which("chroot") : NULL;
+        if (chroot_cmd && !strchr(chroot_cmd, '/')) {
+            const char *candidates[] = { "/usr/sbin/chroot", "/sbin/chroot", "/usr/bin/chroot", NULL };
+            for (size_t c = 0; candidates[c]; c++) {
+                if (access(candidates[c], X_OK) == 0) {
+                    free(chroot_cmd);
+                    chroot_cmd = strdup(candidates[c]);
+                    break;
+                }
             }
         }
-        char trigger[PATH_MAX];
-        for (size_t i = 0; sc[i]; i++) {
-            snprintf(trigger, sizeof(trigger), "/etc/sysconf.d/%s", sc[i]);
-            debug("%s\n", trigger);
-            char *fargs[] = { "/bin/sh", trigger, NULL };
-            int rc = run_args(fargs);
+        char *trigger = build_string("/etc/sysconf.d/");
+        for (size_t i = 0; hook_names && hook_names[i]; i++) {
+            char *hook = build_string("%s%s", trigger, hook_names[i]);
+            int rc;
+            if (in_chroot) {
+                char *fargs[] = { chroot_cmd, (char *) destdir, hook, NULL };
+                debug("%s\n", hook);
+                rc = run_args(fargs);
+            } else {
+                char *fargs[] = { hook, NULL };
+                debug("%s\n", hook);
+                rc = run_args(fargs);
+            }
             if (rc != 0) {
-                exit(rc);
+                warning(_("Failed to run sysconf: %s\n"), hook_names[i]);
             }
+            free(hook);
         }
+        free(trigger);
+        free(chroot_cmd);
         exit(0);
     }
-    int status;
-    waitpid(pid, &status, 0);
-    return status;
+    int status = 0;
+    if (pid > 0) {
+        waitpid(pid, &status, 0);
+    }
+    for (size_t i = 0; hook_names && hook_names[i]; i++) {
+        free(hook_names[i]);
+    }
+    free(hook_names);
+    if (pid > 0 && WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    return 1;
 }
 
 void sysconf_init(OperationManager *manager) {

@@ -43,6 +43,18 @@ bool gpg_sign_file(const char *path);
 bool gpg_export_file(const char *path);
 
 /**
+ * @brief Imports an armored GPG key into the repository keyring.
+ *
+ * Copies the ASCII-armored key at `path` into the YMP GPG directory,
+ * dearmors it and stores it as `<name>.gpg`.
+ *
+ * @param path Path to an armored (`.asc`) public key file.
+ * @param name Name of the repository key.
+ * @return true if the key was imported successfully, false otherwise.
+ */
+bool gpg_add_key(const char *path, const char *name);
+
+/**
  * @brief Verifies a signed file using GPG.
  *
  * This function checks if the GPG verification is ignored based on

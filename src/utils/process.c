@@ -38,28 +38,36 @@ visible void single_instance() {
 }
 visible char *which(char *cmd) {
     debug("%s\n", cmd);
-    char *fullPath = getenv("PATH");
+    const char *fullPath = getenv("PATH");
+    if (!fullPath) {
+        fullPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    }
+    char *path_copy = strdup(fullPath);
+    if (!path_copy) {
+        return strdup(cmd);
+    }
 
     struct stat buffer;
-    const char *fileOrDirectory = cmd;
-    char *fullfilename = calloc(1024, sizeof(char));
+    char *fullfilename = calloc(PATH_MAX, sizeof(char));
     if (!fullfilename) {
-        return NULL;
+        free(path_copy);
+        return strdup(cmd);
     }
 
-    const char *token = strtok(fullPath, ":");
-
+    char *saveptr = NULL;
+    char *token = strtok_r(path_copy, ":", &saveptr);
     /* walk through other tokens */
     while (token != NULL) {
-        snprintf(fullfilename, sizeof(token) + sizeof(fileOrDirectory) + 2, "%s/%s", token, fileOrDirectory);
+        snprintf(fullfilename, PATH_MAX, "%s/%s", token, cmd);
         int exists = stat(fullfilename, &buffer);
-        if (exists == 0 && (S_IFREG & buffer.st_mode)) {
-            return (char *) fullfilename;
+        if (exists == 0 && S_ISREG(buffer.st_mode)) {
+            free(path_copy);
+            return fullfilename;
         }
-
-        token = strtok(NULL, ":"); /* next token */
+        token = strtok_r(NULL, ":", &saveptr);
     }
     free(fullfilename);
+    free(path_copy);
     return strdup(cmd);
 }
 
@@ -71,11 +79,13 @@ visible int run_args(char *args[]) {
     debug("%s\n", tmp);
     free(tmp);
     if (pid == 0) {
-        execv(args[0], args);
+        execvp(args[0], args);
         perror("exec failed");
-        exit(EXIT_FAILURE);
-    } else {
+        _exit(EXIT_FAILURE);
+    } else if (pid > 0) {
         waitpid(pid, &status, 0);
+    } else {
+        return 1;
     }
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
