@@ -41,13 +41,15 @@ static int progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow
     return 0;
 }
 
-visible bool fetch_with_progress(const char *url, const char *path, FetchProgressCallback cb, void *userdata) {
+static bool fetch_internal(const char *url, const char *path, FetchProgressCallback cb, void *userdata, bool silent) {
     debug("Fetch: %s -> %s\n", url, path);
     fetcher *fetch = calloc(1, sizeof(fetcher));
 
     if (!fetch) {
-        perror("calloc");
-        error_add(_("Failed to allocate download context.\n"));
+        if (!silent) {
+            perror("calloc");
+            error_add(_("Failed to allocate download context.\n"));
+        }
         return false;
     }
 
@@ -60,14 +62,18 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
     CURL *curl = curl_easy_init();
     fetch->curl = curl;
     if (!fetch->curl) {
-        error_add(_("Failed to initialize downloader.\n"));
+        if (!silent) {
+            error_add(_("Failed to initialize downloader.\n"));
+        }
         free(fetch);
         return false;
     }
 
     char *dir = strdup(path);
     if (!dir) {
-        error_add(_("Failed to allocate download path.\n"));
+        if (!silent) {
+            error_add(_("Failed to allocate download path.\n"));
+        }
         curl_easy_cleanup(fetch->curl);
         free(fetch);
         return false;
@@ -80,7 +86,9 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
        replace the target only after a successful transfer. */
     char *tmp_path = build_string("%s.tmp.%p", path, (void *) fetch);
     if (!tmp_path) {
-        error_add(_("Failed to allocate download path.\n"));
+        if (!silent) {
+            error_add(_("Failed to allocate download path.\n"));
+        }
         curl_easy_cleanup(fetch->curl);
         free(fetch);
         return false;
@@ -88,10 +96,12 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
 
     fetch->fp = fopen(tmp_path, "wb");
     if (fetch->fp == NULL) {
-        perror("Failed to open file");
-        char *msg = build_string(_("Failed to open file for writing: %s\n"), path);
-        error_add(msg);
-        free(msg);
+        if (!silent) {
+            perror("Failed to open file");
+            char *msg = build_string(_("Failed to open file for writing: %s\n"), path);
+            error_add(msg);
+            free(msg);
+        }
         unlink(tmp_path);
         free(tmp_path);
         curl_easy_cleanup(fetch->curl);
@@ -122,10 +132,12 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
 
     fetch->res = curl_easy_perform(fetch->curl);
     if (fetch->res != CURLE_OK) {
-        print(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
-        char *msg = build_string(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
-        error_add(msg);
-        free(msg);
+        if (!silent) {
+            print(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
+            char *msg = build_string(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
+            error_add(msg);
+            free(msg);
+        }
         fclose(fetch->fp);
         unlink(tmp_path);
         curl_slist_free_all(chunk);
@@ -145,15 +157,19 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
 
     bool ok = true;
     if (fclose(fetch->fp) != 0) {
-        char *msg = build_string(_("Failed to write file: %s\n"), path);
-        error_add(msg);
-        free(msg);
+        if (!silent) {
+            char *msg = build_string(_("Failed to write file: %s\n"), path);
+            error_add(msg);
+            free(msg);
+        }
         ok = false;
     }
     if (ok && rename(tmp_path, path) != 0) {
-        char *msg = build_string(_("Failed to finalize download: %s\n"), path);
-        error_add(msg);
-        free(msg);
+        if (!silent) {
+            char *msg = build_string(_("Failed to finalize download: %s\n"), path);
+            error_add(msg);
+            free(msg);
+        }
         ok = false;
     }
     if (!ok) {
@@ -165,4 +181,23 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
     free(tmp_path);
     free(fetch);
     return ok;
+}
+
+visible bool fetch_with_progress(const char *url, const char *path, FetchProgressCallback cb, void *userdata) {
+    return fetch_internal(url, path, cb, userdata, false);
+}
+
+visible bool fetch_optional(const char *url, const char *path) {
+    if (!url) {
+        return false;
+    }
+    const char *prefix = "file://";
+    size_t prefix_len = strlen(prefix);
+    if (strncmp(url, prefix, prefix_len) == 0) {
+        const char *local = url + prefix_len;
+        if (!isfile(local)) {
+            return false;
+        }
+    }
+    return fetch_internal(url, path, NULL, NULL, true);
 }

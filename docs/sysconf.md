@@ -49,7 +49,11 @@ the remaining hooks.
 
 ## Bootstrap Integration
 
-`ymp-cli bootstrap` sets up sysconf state directories for its base packages
-(`busybox`, `base-files`, `glibc`), runs their `/etc/sysconf.d/<package>`
-hooks inside the new root with `chroot`, and runs the `sysconf` operation
-after installing packages unless `--no-sysconf` was passed.
+`ymp-cli bootstrap` temporarily sets `no-sysconf` while it installs the base
+packages (`busybox`, `base-files`, `glibc`), verifies their installed
+metadata, runs `/sbin/ldconfig` inside the target root when present, and
+installs any additional requested packages. It then restores the original
+`no-sysconf` setting and, unless `--no-sysconf` was given, runs the
+`sysconf` operation once in the target root (which executes the hooks via
+`chroot` as described above). If a bootstrap step fails before that point,
+the original setting is restored and `sysconf` is not run.

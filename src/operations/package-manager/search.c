@@ -60,6 +60,10 @@ static int file_search(const char *arg) {
     for (size_t i = 0; files[i]; i++) {
         char file[strlen(filesdir) + strlen(files[i]) + 2];
         snprintf(file, sizeof(file), "%s/%s", filesdir, files[i]);
+        if (!isfile(file)) {
+            free(files[i]);
+            continue;
+        }
         char *data = readfile(file);
         if (!data) {
             free(files[i]);
@@ -81,7 +85,52 @@ static int file_search(const char *arg) {
     return status;
 }
 
+static int search_installed_package(const char *arg) {
+    char *destdir = get_value("DESTDIR");
+    char *metadata = build_string("%s/%s/metadata", destdir, STORAGE);
+    char *metadata_dir = metadata;
+    char **entries = listdir(metadata_dir);
+    for (size_t i = 0; entries && entries[i]; i++) {
+        if (!endswith(entries[i], ".yaml")) {
+            free(entries[i]);
+            continue;
+        }
+        size_t len = strlen(entries[i]) - 5;
+        char *name = calloc(len + 1, 1);
+        if (name) {
+            memcpy(name, entries[i], len);
+            Package *pkg = package_new();
+            if (pkg && package_load_from_installed(pkg, name)) {
+                if ((!get_bool("package") || !pkg->is_source) &&
+                    (!get_bool("source") || pkg->is_source)) {
+                    char *desc = yaml_get_value(pkg->metadata, "description");
+                    const char *desc_text = desc ? desc : "";
+                    if (strstr(name, arg) != NULL || strstr(desc_text, arg) != NULL) {
+                        print("%s\t%s\n", name, desc_text);
+                    }
+                    free(desc);
+                }
+            }
+            if (pkg) {
+                package_unref(pkg);
+            }
+            free(name);
+        }
+        free(entries[i]);
+    }
+    free(entries);
+    free(metadata);
+    return 0;
+}
+
 static int search_main(char **args) {
+    if (get_bool("installed")) {
+        int ret = 0;
+        for (size_t i = 0; args[i]; i++) {
+            ret += search_installed_package(args[i]);
+        }
+        return ret > 0 ? 1 : 0;
+    }
     if (get_bool("file")) {
         int ret = 0;
         for (size_t i = 0; args[i]; i++) {
@@ -114,6 +163,7 @@ void search_init(OperationManager *manager) {
     help_add_parameter(op.help, "--file", _("Search files"));
     help_add_parameter(op.help, "--package", _("search binary packages only"));
     help_add_parameter(op.help, "--source", _("search source packages only"));
+    help_add_parameter(op.help, "--installed", _("search installed packages"));
     help_add_string(op.help, _("PATTERN... : search pattern"));
     operation_register(manager, op);
 }

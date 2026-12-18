@@ -12,6 +12,7 @@
 #include <core/operations.h>
 #include <core/ymp.h>
 #include <data/build.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -299,6 +300,101 @@ static void binary_process(const char *path) {
     free(rootfs);
 }
 
+static bool path_in_restricted_list(const char *rel) {
+    char *list = build_string("%s/%s/restricted.list", get_value("DESTDIR"), STORAGE);
+    char *data = isfile(list) ? readfile(list) : NULL;
+    free(list);
+    if (!data) {
+        return false;
+    }
+    bool restricted = false;
+    char *save = NULL;
+    for (char *line = strtok_r(data, "\n", &save); line && !restricted;
+         line = strtok_r(NULL, "\n", &save)) {
+        char *trimmed = strip(line);
+        char *entry = trimmed;
+        while (entry && *entry == '/') {
+            entry++;
+        }
+        size_t len = entry ? strlen(entry) : 0;
+        if (len > 0) {
+            const char *candidate = rel;
+            while (*candidate == '/') {
+                candidate++;
+            }
+            if (strncmp(candidate, entry, len) == 0 &&
+                (candidate[len] == '\0' || candidate[len] == '/')) {
+                restricted = true;
+            }
+        }
+        free(trimmed);
+    }
+    free(data);
+    return restricted;
+}
+
+static bool check_filesystem_safety(const char *path) {
+    if (get_bool("unsafe")) {
+        return true;
+    }
+    char *rootfs = build_string("%s/output", path);
+    if (!rootfs) {
+        return false;
+    }
+    char **inodes = find(rootfs);
+    bool ok = true;
+    size_t root_len = strlen(rootfs);
+    for (size_t i = 0; inodes && inodes[i] && ok; i++) {
+        struct stat st;
+        if (lstat(inodes[i], &st) != 0 || S_ISDIR(st.st_mode)) {
+            continue;
+        }
+        const char *rel = inodes[i] + root_len;
+        if (*rel == '/') {
+            rel++;
+        }
+        if (strchr(rel, '/') == NULL) {
+            char *msg = build_string(_("Files are not allowed in root directory: /%s\n"), rel);
+            error_add(msg);
+            free(msg);
+            ok = false;
+        } else if (S_ISLNK(st.st_mode)) {
+            char *target = sreadlink(inodes[i]);
+            if (!target) {
+                ok = false;
+            } else if (target[0] == '/') {
+                char *msg = build_string(_("Absolute path symlink is not allowed:\n    /%s => %s\n"), rel, target);
+                error_add(msg);
+                free(msg);
+                ok = false;
+            } else {
+                struct stat target_st;
+                if (stat(inodes[i], &target_st) != 0 && errno == ENOENT) {
+                    char *msg = build_string(_("Broken symlink detected:\n    %s => %s\n"), inodes[i], target);
+                    error_add(msg);
+                    free(msg);
+                    ok = false;
+                }
+            }
+            free(target);
+        }
+        if (ok && path_in_restricted_list(rel)) {
+            char *msg = build_string(_("File in restricted path is not allowed: /%s\n"), rel);
+            error_add(msg);
+            free(msg);
+            ok = false;
+        }
+    }
+    if (inodes) {
+        for (size_t i = 0; inodes[i]; i++) {
+            free(inodes[i]);
+        }
+        free(inodes);
+    }
+    free(rootfs);
+    return ok;
+}
+
 static char *hash_types[] = { "sha512sums", "sha256sums", "sha1sums", "md5sums", NULL };
 
 static void fetch_progress_cb(const char *url, size_t downloaded, size_t total, void *userdata) {
@@ -315,7 +411,7 @@ static bool get_resource(const char *resource_path, const char *resource_name, s
     const char *source_file_name = slash ? slash + 1 : source_url;
 
     // Construct the target cache directory path
-    char *cache_directory = build_string("%s/cache/%s", BUILD_DIR, resource_name);
+    char *cache_directory = build_string("%s/cache/%s", get_value("BUILD_DIR"), resource_name);
     char *target_file_path = build_string("%s/%s", cache_directory, source_file_name);
 
     bool operation_status = true;
@@ -394,7 +490,18 @@ static bool get_resource(const char *resource_path, const char *resource_name, s
     return operation_status;
 }
 
-static char *actions[] = { "prepare", "setup", "build", "package", NULL };
+static char *actions[] = { "prepare", "setup", "build", "test", "package", NULL };
+
+static bool build_action_enabled(const char *name) {
+    if (get_bool("no-build") &&
+        (iseq(name, "prepare") || iseq(name, "setup") || iseq(name, "build"))) {
+        return false;
+    }
+    if (get_bool("no-package") && (iseq(name, "test") || iseq(name, "package"))) {
+        return false;
+    }
+    return true;
+}
 
 static char **get_uses(ympbuild *ymp) {
     // Retrieve the value of the "build:use" variable from the global variable store
@@ -852,7 +959,7 @@ visible char *build_source_from_path(const char *path) {
     free(release);
 
     // Create a source cache directory path based on name and version
-    char *src_cache = build_string("%s/cache/%s-%s/", BUILD_DIR, name, version);
+    char *src_cache = build_string("%s/cache/%s-%s/", get_value("BUILD_DIR"), name, version);
     if (!src_cache) {
         free(name);
         free(version);
@@ -995,7 +1102,7 @@ visible char *build_binary_from_path(const char *path) {
 
     // Create a build path based on the MD5 hash of the ympfile
     char *build_id = calculate_md5(ympfile);
-    char *tmp = build_string("%s/%s", BUILD_DIR, build_id ? build_id : "");
+    char *tmp = build_string("%s/%s", get_value("BUILD_DIR"), build_id ? build_id : "");
     // Realpath
     char *resolved = tmp ? realpath(tmp, NULL) : NULL;
     if (resolved) {
@@ -1086,6 +1193,9 @@ visible char *build_binary_from_path(const char *path) {
 
     // Execute actions defined in the actions array
     for (size_t i = 0; actions[i]; i++) {
+        if (!build_action_enabled(actions[i])) {
+            continue;
+        }
         debug("ymp run function: %s %s\n", actions[i], ympfile);
         int status = ympbuild_run_function(ymp, actions[i]);
         if (status != 0) {
@@ -1098,6 +1208,17 @@ visible char *build_binary_from_path(const char *path) {
             free(ympfile);
             return NULL;  // Return NULL if any action fails
         }
+    }
+
+    if (!check_filesystem_safety(ymp->path)) {
+        archive_unref(a);
+        free(ymp->header);
+        free(ymp->ctx);
+        free(ymp->path);
+        free(ymp);
+        free(build_id);
+        free(ympfile);
+        return NULL;
     }
 
     // Strip binary files if needed
@@ -1251,13 +1372,45 @@ visible char *create_package(const char *path) {
         // Create a new archive object for packaging files
         Archive *a = archive_new();
 
-        // Set up the TAR.GZ package file for writing
-        char *datafile = build_string("%s/data.tar.gz", path);
-        if (!a || !datafile) {
+        // Set up the payload archive file for writing
+        const char *compress = get_value("compress");
+        if (!compress || strlen(compress) == 0) {
+            compress = "gzip";
+        }
+        const char *filter = "gzip";
+        const char *extension = "gz";
+        if (iseq(compress, "xz")) {
+            filter = "xz";
+            extension = "xz";
+        } else if (iseq(compress, "none")) {
+            filter = "none";
+            extension = NULL;
+        } else if (iseq(compress, "gzip") || iseq(compress, "gz")) {
+            filter = "gzip";
+            extension = "gz";
+        } else {
+            char *msg = build_string(_("Unsupported compression format: %s\n"), compress);
+            error_add(msg);
+            free(msg);
+            archive_unref(a);
+            free(metadata);
+            free(metadata_file);
+            free(ret);
+            rc = chdir(curdir);
+            return NULL;
+        }
+        char *datafile = extension
+                             ? build_string("%s/data.tar.%s", path, extension)
+                             : build_string("%s/data.tar", path);
+        char *data_name = extension
+                              ? build_string("data.tar.%s", extension)
+                              : strdup("data.tar");
+        if (!a || !datafile || !data_name) {
             if (a) {
                 archive_unref(a);
             }
             free(datafile);
+            free(data_name);
             free(metadata);
             free(metadata_file);
             free(ret);
@@ -1266,13 +1419,14 @@ visible char *create_package(const char *path) {
         }
         archive_set_path(a, datafile);
 
-        // Set the archive type to TAR with GZIP compression
-        archive_set_type(a, "tar", "gzip");
+        // Set the archive type to TAR with configured compression
+        archive_set_type(a, "tar", filter);
 
         // Change the current working directory to the 'output' directory
         if (chdir("output") < 0) {
             print(_("Failed to change directory to 'output' directory.\n"));
             archive_unref(a);
+            free(data_name);
             free(datafile);
             free(metadata);
             free(metadata_file);
@@ -1318,6 +1472,7 @@ visible char *create_package(const char *path) {
         // Change the current working directory back to the original specified path
         if (chdir(path) < 0) {
             print(_("Failed to change directory back to: %s\n"), path);
+            free(data_name);
             free(datafile);
             free(metadata);
             free(metadata_file);
@@ -1331,6 +1486,7 @@ visible char *create_package(const char *path) {
 
         // Set up the final package archive
         if (!a) {
+            free(data_name);
             free(datafile);
             free(metadata);
             free(metadata_file);
@@ -1347,7 +1503,7 @@ visible char *create_package(const char *path) {
         archive_add(a, "metadata.yaml");  // Add metadata file
         archive_add(a, "files");          // Add directory containing files
         archive_add(a, "links");          // Add directory containing links
-        archive_add(a, "data.tar.gz");    // Add the previously created TAR.GZ file
+        archive_add(a, data_name);        // Add the payload archive
 
         // Create the final ZIP archive with the added files
         archive_create(a);
@@ -1355,7 +1511,8 @@ visible char *create_package(const char *path) {
         // Free the archive object after use
         archive_unref(a);
 
-        // Free datafile string after use
+        // Free datafile strings after use
+        free(data_name);
         free(datafile);
     }
 

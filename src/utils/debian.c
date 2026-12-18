@@ -770,7 +770,7 @@ visible char *debian_convert_package(const char *file) {
     }
     char *base_copy = strdup(real);
     char *base = basename(base_copy);
-    char *build_root = build_string("%s%s", BUILD_DIR, base);
+    char *build_root = build_string("%s%s", get_value("BUILD_DIR"), base);
     free(base_copy);
     if (isdir(build_root)) {
         remove_all(build_root);

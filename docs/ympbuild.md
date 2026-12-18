@@ -15,6 +15,22 @@ from the same directory. Arguments starting with `git://` or ending in
 Build input can be a local package directory or a git repository URL
 recognized as described above.
 
+The native build flow is:
+
+1. Check build dependencies (`makedepends`, `depends`, and enabled
+   `<flag>_depends`) unless `--ignore-dependency` is set.
+2. Prepare the source cache and, unless `--no-source` is set, write the
+   source package to the output directory.
+3. Unless `--no-binary` is set, create the build directory, run the build
+   functions (`--no-build` and `--no-package` can skip groups of them),
+   validate the output filesystem, strip binaries, and write the binary
+   package.
+4. If `--install` is set, install the built binary package.
+
+A source-level ymp1-compatible builder is also available through `libymp`;
+its additional ympbuild conventions are described in
+[Legacy ymp1 builder compatibility](#legacy-ymp1-builder-compatibility).
+
 ## Minimal ympbuild
 
 ```bash
@@ -75,7 +91,11 @@ ymp-cli template --name example --version 1.0 --output ./example
   metadata records the host architecture from `uname -m`.
 - `depends` — runtime dependencies.
 - `makedepends` — build dependencies; stored in source metadata.
-- `provides`, `replaces` — arrays written into source metadata when set.
+- `provides`, `replaces`, `group` — arrays written into source metadata
+  when set; `group` is also written into binary package metadata.
+- `buildtypes` — array of build type names. When defined, each build
+  function runs once per entry with `BUILDTYPE` set, followed by one final
+  run with `BUILDTYPE=main`.
 - `dontstrip` — when set to a non-empty value, skip stripping ELF files in
   the packaging output.
 - `unsafe` — when set to a non-empty value (for example `unsafe=true`), the
@@ -99,10 +119,16 @@ Each entry in the selected hash array corresponds by index to the entry in
 needs a corresponding hash entry, and a mismatched hash fails the build.
 
 Sources are downloaded or copied into the cache at
-`/tmp/ymp-build/cache/<name>-<version>/`. Local files are resolved relative
-to the package directory. During the binary build phase, files recognized as
-archives are automatically extracted into the build directory and other
-files are copied into it.
+`<BUILD_DIR>/cache/<name>-<version>/`. Local files are resolved relative
+to the package directory; URLs are fetched with libcurl. If a source file
+already exists in the cache it is not downloaded again, but its hash is
+still verified. A failed fetch or hash mismatch removes the cached/partial
+file. During the binary build phase, files recognized as archives are
+automatically extracted into the build directory and other files are copied
+into it.
+
+The source package is written before the binary build and contains the
+`ympbuild` file, generated source metadata and cached source files.
 
 ## Build Functions
 
@@ -111,17 +137,32 @@ The following functions are executed in order when defined:
 - `prepare` — prepare or patch sources.
 - `setup` — configure the source tree.
 - `build` — compile the source tree.
+- `test` — run package tests.
 - `package` — install files into the packaging directory.
 
 Functions are optional; an undefined function is skipped. They run with
 Bash `set -e` enabled and the current directory set to the build directory.
 The `ACTION` variable contains the name of the currently running function.
+If `buildtypes` is set, each defined action is called once for each listed
+build type (with `BUILDTYPE` exported) and once more with `BUILDTYPE=main`.
+
+`--no-build` skips `prepare`, `setup` and `build`; `--no-package` skips
+`test` and `package`. `--no-source` skips writing the source package and
+`--no-binary` stops after the source package.
+
+After the actions complete, the packaging output is checked unless
+`--unsafe` is set: files may not be placed directly in the root directory,
+symlinks may not use absolute targets, broken symlinks are rejected, and
+paths matching `${DESTDIR}${STORAGE}/restricted.list` are rejected. The
+build fails if a check reports an error.
 
 The build directory is recreated for each build under
-`/tmp/ymp-build/<md5-of-ympbuild>/`. The packaging root is `output/` inside
-that directory, and it is exported as `DESTDIR`.
+`<BUILD_DIR>/<md5-of-ympbuild>/` (`/tmp/ymp-build/` by default; override
+with `--builddir=DIR` or `--build:directory=DIR`). The packaging root is
+`output/` inside that directory, and it is exported as `DESTDIR`.
 `ymp-cli build --output=DIR` controls where the final `.ymp` packages are
-written.
+written; when omitted, packages are written to the package argument
+directory.
 
 By default, build functions run inside a namespace sandbox with `/tmp` as a
 fresh tmpfs, the build directory and standard system directories bind
@@ -133,8 +174,9 @@ functions directly on the host.
 The generated header (from `data/ympbuild-header.sh`) sets and exports:
 
 - `DESTDIR` — packaging output directory
-- `CC`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS` — compiler settings
+- `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS` — compiler settings
 - `ARCH`, `DEBARCH` — architecture names
+- `YMPVER`, `TARGET`, `DISTRO` — read-only build identity values
 - `GOCACHE`, `GOMODCACHE`, `GOTMPDIR` — Go cache paths under the build directory
 - `UUID`, `API_KEY` — generated build UUID and `build:token` value
 - `NOCONFIGURE=1`, `NO_COLOR=1`, `VERBOSE=1`, `FORCE_UNSAFE_CONFIGURE=1`,
@@ -149,6 +191,7 @@ Compiler defaults can be changed with runtime variables:
 ```shell
 ymp-cli build \
   --build:cc=clang \
+  --build:cxx=clang++ \
   --build:cflags="-O2" \
   --build:ldflags="-Wl,--as-needed" \
   --output=./out ./package-dir
@@ -158,7 +201,12 @@ The header also defines helper functions:
 
 - `meson()` — wraps `meson setup` with `-Ddefault_library=both`,
   `-Dwrap_mode=nodownload`, `-Db_lto=true` and `-Db_pie=true`.
-- `use(FLAG)` — tests whether a use flag is enabled.
+- `target(NAME)` — returns success when `NAME` equals the build target
+  (`BUILD_TARGET`).
+- `buildtype(NAME)` — returns success when `NAME` equals the current
+  `BUILDTYPE`.
+- `use(FLAG)` — tests whether a use flag is enabled; unknown flags print an
+  error and return failure.
 - `use_opt(FLAG, ENABLED, DISABLED)` — prints one of two values based on a
   use flag; `use_arg` is an alias for `use_opt`.
 - `eapply PATCH...` — applies patches with `patch -Np1`.
@@ -194,7 +242,9 @@ ymp-cli build --build:use="foo bar" --output=./out ./package
 If `build:use` is empty, all flags in `uses` are enabled. Include `extra` to
 expand `uses_extra` as well. Selected flags are exposed to the build header
 as `use_<flag>=31`, and `<flag>_depends` entries are added to the generated
-binary package's `depends` list.
+binary package's `depends` list. In `/etc/ymp.yaml`, `ymp.use` maps to
+`build:use`; the special value `all` is ignored because enabling all
+regular `uses` flags is already the default.
 
 ## Generated Packages and Metadata
 
@@ -206,11 +256,74 @@ to the output directory:
 
 The source package records `name`, `version`, `description`, `release`,
 `unsafe` (when set), `depends`, `makedepends`, `arch`, `provides`,
-`replaces`, `source`, `use-flags` and per-flag dependency lists in its
-metadata. The binary package records `name`, `version`, `description`,
+`replaces`, `source`, `group`, `use-flags` and per-flag dependency lists in
+its metadata. The binary package records `name`, `version`, `description`,
 `release`, `arch`, `unsafe` (when set) and resolved `depends`, along with
 the file/link manifests and payload archive. See [ympfile.md](ympfile.md)
 for the package archive layout.
 
+The binary payload is `data.tar.gz` by default. `--compress=xz` writes
+`data.tar.xz`, and `--compress=none` writes an uncompressed `data.tar`;
+`gz` is accepted as an alias for `gzip`. An `archive-hash` SHA-1 field is
+appended to the binary metadata for the payload archive, and the outer
+`.ymp` container is an uncompressed ZIP archive.
+
 ELF binaries in the packaging output are stripped with `objcopy` unless
 `dontstrip` is non-empty. `.a` archives are skipped.
+
+## Legacy ymp1 builder compatibility
+
+The `libymp` source-compatibility layer implements the ymp1 builder API
+(`builder_build_single()`, `builder_build_package()`,
+`ympbuild_get_ympbuild_value()`, and related `ymp1_*` symbols) with ymp1
+semantics. It can be used by existing ymp1 C code compiled against
+`<ymp/ymp.h>`; see [libymp.md](libymp.md) for the header and symbol setup.
+
+Legacy builds evaluate the ympbuild file under Bash together with the
+ymp1-style header resource (`data/ymp1-ympbuild-header.sh`) and source the
+package `ympbuild`. Notable differences from the native ymp2 builder:
+
+- The build directory is the normalized join of `DESTDIR` and `BUILD_DIR`
+  (`ymp1_get_build_dir()`), with per-package build directories named by the
+  MD5 of the `ympbuild` and source caches under `<build dir>/.cache/`.
+- The legacy header defines ymp1 variables such as `installdir`,
+  `INSTALL_ROOT`, `PREFIX`, `USER`, `HOME` and `jobs` (substituted from
+  `build:jobs`, defaulting to `nproc`; `build:api-key` falls back to
+  `build:token`), along with the compiler/build variables and helpers
+  `ymp_print_metadata`, `target`, `buildtype`, `use`, `use_opt`, `eapply`
+  and `meson`.
+- Source entries support `name::url` renaming, local files, HTTP(S) URLs,
+  and git sources (`git@...` or `.git` suffixes cloned into a bare cache
+  and materialized with a `.git` directory). `sha256sums` are checked
+  first; if absent, the builder warns and falls back to `md5sums`. `SKIP`
+  bypasses a hash check, and `noextract` disables automatic archive
+  extraction. If no `source` entries are defined, a warning is printed and
+  source fetching is skipped.
+- Use flags are selected in this priority order: `package.use` (keyed by
+  package name), the `use` variable, `ymp.use` in configuration, then the
+  `USE` environment variable. Selected flags and the host architecture are
+  declared as `use_<flag>=31`. Build functions run once per entry in
+  `buildtypes`, or once with `BUILDTYPE=main` when `buildtypes` is unset;
+  `--no-build` and `--no-package` skip their respective action groups.
+- Binary processing removes ymp1 garbage directories (`/var/lib/ymp`,
+  `/tmp`, `/run`, `/dev`, `/data`, `/home`) from the packaging output,
+  strips ELF files with `objcopy` and `strip` unless `dontstrip` is set
+  (skipping `.a` and `.o`), warns about ELF class mismatches under
+  `lib64`/`lib32`, removes `usr/share/info/dir` and `.pyc` files, and warns
+  about files in nonstandard directories such as `/usr/local` and `/share`.
+- Filesystem checks reject files in the packaging root, absolute symlink
+  targets and broken symlinks, warn about empty regular files, and can be
+  bypassed with `--unsafe` (which also marks generated metadata unsafe).
+- Source metadata uses the ymp1 `archive:` key for sources; binary metadata
+  records `arch`, `archive-hash` and `archive-size`. Source packages are
+  written as `<name>_<version>_<release>_source.ymp` and binary packages as
+  `<name>_<version>_<release>_<arch>.ymp`. The output directory comes from
+  the `output` variable, defaulting to the package source directory.
+  `--install` installs missing build dependencies using the `install`
+  operation.
+- Inputs may be a package directory, a `.ymp` archive, a local source
+  archive, an HTTP(S) URL, or a git URL. If no `ympbuild` exists but a
+  `PKGBUILD` is present, a ymp1-compatible wrapper is generated
+  (`data/ymp1-pkgbuild-header.sh`) that maps PKGBUILD fields
+  (`pkgname`, `pkgver`, `pkgrel`, `pkgdesc`, and the `archlinux`/`unsafe`
+  groups) and provides `pkgdir`, `srcdir`, `msg`, `msg2` and `arch-meson`.

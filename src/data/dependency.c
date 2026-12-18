@@ -130,7 +130,7 @@ static void resolve_dependency_fn(char *name, bool emerge) {
         // Add the resolved package to the list of resolved packages
         resolved[resolved_count] = best;
         resolved_count++;
-    } else {
+    } else if (!get_bool("ignore-satisfied")) {
         resolve_failed = true;
         char *msg = build_string(_("Package is not satisfied from repository: %s\n"), name);
         error_add(msg);
@@ -171,6 +171,9 @@ static void resolve_reverse_dependency_fn(char *name) {
     // Add the resolved package to the list of resolved packages
     resolved[resolved_count] = pkg;
     resolved_count++;
+    if (get_bool("ignore-dependency")) {
+        return;
+    }
 
     // load installed package object
     char *metadata_dir = build_string("%s/%s/metadata", get_value("DESTDIR"), STORAGE);

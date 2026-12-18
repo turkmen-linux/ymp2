@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/ymp.h>
@@ -353,6 +354,13 @@ static char **tokenize_line(const char *line, bool *stop_expr) {
                 if (stop_expr)
                     *stop_expr = true;
                 literal = true;
+                if (cnt >= cap - 1) {
+                    cap += 32;
+                    char **tmp = realloc(args, cap * sizeof(char *));
+                    if (tmp)
+                        args = tmp;
+                }
+                args[cnt++] = strdup("--");
                 continue;
             }
             tok_append(tok, sizeof(tok), &tpos, '-');
@@ -380,7 +388,8 @@ static bool option_takes_value(const char *name) {
         "build-type", "output", "target", "mirror", "repicent", "hostname",
         "bind", "address", "port", "build:cc", "build:cxx", "build:cflags",
         "build:cxxflags", "build:ldflags", "build:token", "build:use",
-        "build:directory", "buildtypes", "uses", NULL
+        "build:directory", "buildtypes", "uses",
+        "type", "algorithm", "builddir", "plugindir", "compress", NULL
     };
     for (size_t i = 0; values[i]; i++) {
         if (strcmp(name, values[i]) == 0) {
@@ -401,11 +410,23 @@ visible char **parse_args(char **args, bool free_strings) {
     for (len = 0; args[len]; len++) {
     }
 
+    bool stop_options = false;
     for (size_t i = 0; i < len; i++) {
         if (!args[i]) {
             continue;
         }
         debug("parse: %s\n", args[i]);
+        if (!stop_options && iseq(args[i], "--")) {
+            stop_options = true;
+            if (free_strings) {
+                free(args[i]);
+            }
+            args[i] = NULL;
+            continue;
+        }
+        if (stop_options) {
+            continue;
+        }
         if (strlen(args[i]) > 2 && args[i][0] == '-' && args[i][1] == '-') {
             for (offset = 0; args[i][offset] && args[i][offset] != '='; offset++) {
             }
@@ -419,7 +440,7 @@ visible char **parse_args(char **args, bool free_strings) {
             const char *varname = var;
             if (strcmp(var, "destdir") == 0) {
                 varname = "DESTDIR";
-            } else if (strcmp(var, "build:directory") == 0) {
+            } else if (strcmp(var, "build:directory") == 0 || strcmp(var, "builddir") == 0) {
                 varname = "BUILD_DIR";
             }
             debug("offset=%lld len=%lld\n", offset, strlen(args[i]));
@@ -428,7 +449,16 @@ visible char **parse_args(char **args, bool free_strings) {
             if (offset >= strlen(args[i])) {
                 char *next = (i + 1 < len) ? args[i + 1] : NULL;
                 if (option_takes_value(var) && next && next[0] != '-') {
-                    set_value(varname, next);
+                    if (strcmp(varname, "BUILD_DIR") == 0) {
+                        size_t nlen = strlen(next);
+                        char *dir = (nlen > 0 && next[nlen - 1] == '/')
+                                        ? strdup(next)
+                                        : build_string("%s/", next);
+                        set_value(varname, dir);
+                        free(dir);
+                    } else {
+                        set_value(varname, next);
+                    }
                     next_to_free = next;
                     args[i + 1] = NULL;
                     skip_next = true;
@@ -441,7 +471,16 @@ visible char **parse_args(char **args, bool free_strings) {
                 if (val) {
                     memcpy(val, args[i] + offset + 1, vlen);
                     val[vlen] = '\0';
-                    set_value(varname, val);
+                    if (strcmp(varname, "BUILD_DIR") == 0) {
+                        size_t nlen = strlen(val);
+                        char *dir = (nlen > 0 && val[nlen - 1] == '/')
+                                        ? strdup(val)
+                                        : build_string("%s/", val);
+                        set_value(varname, dir);
+                        free(dir);
+                    } else {
+                        set_value(varname, val);
+                    }
                     free(val);
                 }
             }
@@ -761,5 +800,91 @@ visible int run_script(const char *script) {
     for (size_t i = 0; lines[i]; i++)
         free(lines[i]);
     free(lines);
+    return rc;
+}
+
+visible int run_interactive_shell(void) {
+    char *line = NULL;
+    size_t cap = 0;
+    int rc = 0;
+    bool interactive = isatty(fileno(stdin));
+    char *buffer = NULL;
+
+    while (1) {
+        if (interactive) {
+            printf("Ymp >> ");
+            fflush(stdout);
+        }
+        ssize_t n = getline(&line, &cap, stdin);
+        if (n < 0) {
+            break;
+        }
+        char *trimmed = strip(line);
+        if (!trimmed) {
+            continue;
+        }
+        if (*trimmed == '\0' || *trimmed == '#') {
+            free(trimmed);
+            continue;
+        }
+        if (!buffer) {
+            if (startswith(trimmed, "if ") || startswith(trimmed, "while ")) {
+                buffer = strdup(trimmed);
+                free(trimmed);
+                continue;
+            }
+            if (iseq(trimmed, "exit") || startswith(trimmed, "exit ")) {
+                rc = 0;
+                free(trimmed);
+                break;
+            }
+            rc = run_script(trimmed);
+            free(trimmed);
+            continue;
+        }
+        // Collect a multi-line block until its matching terminator.
+        size_t buflen = strlen(buffer);
+        size_t addlen = strlen(trimmed);
+        char *next = calloc(buflen + addlen + 2, 1);
+        if (!next) {
+            free(trimmed);
+            break;
+        }
+        memcpy(next, buffer, buflen);
+        next[buflen] = '\n';
+        memcpy(next + buflen + 1, trimmed, addlen);
+        free(buffer);
+        buffer = next;
+
+        int opens = 0;
+        int closes = 0;
+        char **lines = split(buffer, "\n");
+        for (size_t i = 0; lines && lines[i]; i++) {
+            char *entry = strip(lines[i]);
+            if (!entry) {
+                continue;
+            }
+            if (startswith(entry, "if ") || startswith(entry, "while ")) {
+                opens++;
+            } else if (iseq(entry, "endif") || iseq(entry, "endwhile")) {
+                closes++;
+            }
+            free(entry);
+        }
+        if (lines) {
+            for (size_t i = 0; lines[i]; i++) {
+                free(lines[i]);
+            }
+            free(lines);
+        }
+        free(trimmed);
+        if (closes >= opens) {
+            rc = run_script(buffer);
+            free(buffer);
+            buffer = NULL;
+        }
+    }
+    free(buffer);
+    free(line);
     return rc;
 }

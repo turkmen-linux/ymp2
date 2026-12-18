@@ -80,9 +80,156 @@ static void list_installed() {
     free(meta);
 }
 
-static int list(void **args) {
-    (void) args;
-    if (get_bool("available")) {
+static void list_sources() {
+    Repository **repos = resolve_begin();
+    if (repos == NULL) {
+        return;
+    }
+    for (size_t i = 0; repos[i]; i++) {
+        for (size_t j = 0; j < repos[i]->package_count; j++) {
+            Package *pkg = repos[i]->packages[j];
+            if (!pkg || !pkg->is_source) {
+                continue;
+            }
+            const char *name = pkg->name ? pkg->name : "";
+            char *desc = yaml_get_value(pkg->metadata, "description");
+            print("%s:source  %s %s\n", repos[i]->name ? repos[i]->name : "",
+                  name, desc ? desc : "");
+            free(desc);
+        }
+    }
+    resolve_end(repos);
+}
+
+static void list_repositories() {
+    char *destdir = get_value("DESTDIR");
+    char *sources = build_string("%s/%s/sources.list.d", destdir, STORAGE);
+    Repository **repos = resolve_begin();
+    char **entries = listdir(sources);
+    for (size_t i = 0; entries && entries[i]; i++) {
+        char *source_path = build_string("%s/%s", sources, entries[i]);
+        if (entries[i][0] == '.' || isdir(source_path)) {
+            free(source_path);
+            free(entries[i]);
+            continue;
+        }
+        char *uri = NULL;
+        if (isfile(source_path)) {
+            char *data = readfile(source_path);
+            if (data) {
+                char *trimmed = trim(data);
+                char *newline = strchr(trimmed ? trimmed : "", '\n');
+                if (newline) {
+                    *newline = '\0';
+                }
+                uri = strdup(trimmed ? trimmed : "");
+                free(trimmed);
+                free(data);
+            }
+        }
+        size_t binary = 0;
+        size_t source = 0;
+        if (repos) {
+            for (size_t r = 0; repos[r]; r++) {
+                if (repos[r]->name && iseq(repos[r]->name, entries[i])) {
+                    for (size_t p = 0; p < repos[r]->package_count; p++) {
+                        if (repos[r]->packages[p]->is_source) {
+                            source++;
+                        } else {
+                            binary++;
+                        }
+                    }
+                    if (uri == NULL || strlen(uri) == 0) {
+                        free(uri);
+                        uri = strdup(repos[r]->uri ? repos[r]->uri : "");
+                    }
+                    break;
+                }
+            }
+        }
+        print("%s :: %s ::  (%zu binary) ::  (%zu source)\n",
+              entries[i], uri ? uri : "", binary, source);
+        free(uri);
+        free(source_path);
+        free(entries[i]);
+    }
+    free(entries);
+    free(sources);
+    if (repos) {
+        resolve_end(repos);
+    }
+}
+
+static Package *list_lookup_package(const char *name, Repository **repos, bool *owned) {
+    Package *pkg = package_new();
+    if (pkg && package_load_from_installed(pkg, name)) {
+        *owned = true;
+        return pkg;
+    }
+    if (pkg) {
+        package_unref(pkg);
+    }
+    if (repos) {
+        for (size_t i = 0; repos[i]; i++) {
+            Package *candidate = repository_get(repos[i], name, false);
+            if (candidate) {
+                *owned = false;
+                return candidate;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void list_digraph_package(const char *name, Repository **repos, array *seen) {
+    if (!name || array_has(seen, name)) {
+        return;
+    }
+    array_add(seen, name);
+    bool owned = false;
+    Package *pkg = list_lookup_package(name, repos, &owned);
+    if (!pkg) {
+        return;
+    }
+    for (size_t i = 0; pkg->dependencies && pkg->dependencies[i]; i++) {
+        print("\"%s\" -> \"%s\" [color=\"#647045\"];\n", name, pkg->dependencies[i]);
+        list_digraph_package(pkg->dependencies[i], repos, seen);
+    }
+    if (owned) {
+        package_unref(pkg);
+    }
+}
+
+static void list_digraph(char **args) {
+    print("digraph {\n");
+    print("rankdir=LR;\n");
+    print("splines = true;\n");
+    print("overlap = false;\n");
+    if (args && args[0]) {
+        Repository **repos = resolve_begin();
+        array *seen = array_new();
+        for (size_t i = 0; args[i]; i++) {
+            list_digraph_package(args[i], repos, seen);
+        }
+        array_unref(seen);
+        if (repos) {
+            resolve_end(repos);
+        }
+    }
+    print("}\n");
+}
+
+static int list_main(char **args) {
+    if (get_bool("quiet")) {
+        return 0;
+    }
+    if (get_bool("repository")) {
+        list_repositories();
+    } else if (get_bool("digraph")) {
+        list_digraph(args);
+    } else if (get_bool("source")) {
+        list_sources();
+    } else if (get_bool("available")) {
         list_available();
     } else if (get_bool("installed")) {
         list_installed();
@@ -99,6 +246,9 @@ void list_init(OperationManager *manager) {
     op.help = help_new();
     help_add_parameter(op.help, "--available", _("List available packages"));
     help_add_parameter(op.help, "--installed", _("List installed packages"));
-    op.call = (callback) list;
+    help_add_parameter(op.help, "--source", _("List available source packages"));
+    help_add_parameter(op.help, "--repository", _("List repositories"));
+    help_add_parameter(op.help, "--digraph", _("Write package dependencies as graphviz format"));
+    op.call = (callback) list_main;
     operation_register(manager, op);
 }

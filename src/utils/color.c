@@ -1,7 +1,20 @@
 #include <utils/color.h>
 
+static bool color_enabled = true;
+
+visible void color_set_enabled(bool enabled) {
+    color_enabled = enabled;
+}
+
 visible void color_print(bool bold, int color, const char *fmt, ...) {
     va_list ap;
+
+    if (!color_enabled) {
+        va_start(ap, fmt);
+        vprintf(fmt, ap);
+        va_end(ap);
+        return;
+    }
 
     if (color == COLOR_DEFAULT) {
         if (bold) {

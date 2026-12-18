@@ -17,7 +17,7 @@ typedef int (*logger)(const char *, ...);
 static logger print_functions[] = { (logger) vprintf, NULL, (logger) vprintf, NULL, (logger) vprintf };
 
 visible void logger_set_status(int type, bool status) {
-    if (type > (int) (sizeof(print_functions) / sizeof(logger))) {
+    if (type >= (int) (sizeof(print_functions) / sizeof(logger))) {
         return;
     }
     if (status) {

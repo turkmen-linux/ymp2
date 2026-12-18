@@ -1,0 +1,134 @@
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include <core/logger.h>
+#include <core/ymp.h>
+#include <utils/archive.h>
+#include <utils/error.h>
+#include <utils/file.h>
+#include <utils/string.h>
+
+static int name_compare(const void *a, const void *b) {
+    const char *sa = *(const char *const *) a;
+    const char *sb = *(const char *const *) b;
+    return strcmp(sa, sb);
+}
+
+static bool compress_add_path(Archive *archive, const char *path) {
+    struct stat st;
+    if (!path || lstat(path, &st) != 0) {
+        char *msg = build_string(_("File not found: %s\n"), path ? path : "");
+        error_add(msg);
+        free(msg);
+        return false;
+    }
+    archive_add(archive, path);
+    if (!S_ISDIR(st.st_mode)) {
+        return true;
+    }
+    char **entries = listdir(path);
+    if (!entries) {
+        return true;
+    }
+    size_t count = 0;
+    while (entries[count]) {
+        count++;
+    }
+    qsort(entries, count, sizeof(char *), name_compare);
+    bool ok = true;
+    for (size_t i = 0; entries[i]; i++) {
+        if (iseq(entries[i], ".") || iseq(entries[i], "..")) {
+            free(entries[i]);
+            continue;
+        }
+        char *child = build_string("%s/%s", path, entries[i]);
+        if (!compress_add_path(archive, child)) {
+            ok = false;
+        }
+        free(child);
+        free(entries[i]);
+    }
+    free(entries);
+    return ok;
+}
+
+static const char *normalize_type(const char *value) {
+    if (!value || strlen(value) == 0) {
+        return "zip";
+    }
+    if (iseq(value, "zip") || iseq(value, "tar") || iseq(value, "p7zip") ||
+        iseq(value, "cpio") || iseq(value, "ar")) {
+        return value;
+    }
+    if (iseq(value, "7z") || iseq(value, "7zip")) {
+        return "p7zip";
+    }
+    return NULL;
+}
+
+static const char *normalize_algorithm(const char *value) {
+    if (!value || strlen(value) == 0 || iseq(value, "none")) {
+        return "none";
+    }
+    if (iseq(value, "gzip") || iseq(value, "gz")) {
+        return "gzip";
+    }
+    if (iseq(value, "xz")) {
+        return "xz";
+    }
+    return NULL;
+}
+
+static int compress_main(char **args) {
+    if (!args || !args[0]) {
+        error_add(_("Output archive is not specified.\n"));
+        return 1;
+    }
+    const char *type = normalize_type(get_value("type"));
+    if (!type) {
+        error_add(_("Unsupported archive format.\n"));
+        return 1;
+    }
+    const char *algorithm = normalize_algorithm(get_value("algorithm"));
+    if (!algorithm) {
+        error_add(_("Unsupported compression algorithm.\n"));
+        return 1;
+    }
+
+    Archive *archive = archive_new();
+    if (!archive) {
+        error_add(_("Failed to allocate archive.\n"));
+        return 1;
+    }
+    archive_set_path(archive, args[0]);
+    archive_set_type(archive, type, algorithm);
+    bool status = true;
+    for (size_t i = 1; args[i]; i++) {
+        if (!compress_add_path(archive, args[i])) {
+            status = false;
+        }
+    }
+    if (status) {
+        archive_create(archive);
+    }
+    archive_unref(archive);
+    return status ? 0 : 1;
+}
+
+void compress_init(OperationManager *manager) {
+    Operation op;
+    memset(&op, 0, sizeof(op));
+    op.name = "compress";
+    op.alias = "prs";
+    op.description = _("Compress file or directories.");
+    op.min_args = 1;
+    op.help = help_new();
+    help_add_parameter(op.help, "--algorithm", _("compress algorithm"));
+    help_add_parameter(op.help, "--type", _("archive format"));
+    help_add_string(op.help, _("OUTPUT [FILE...] : output archive and entries"));
+    op.call = (callback) compress_main;
+    operation_register(manager, op);
+}

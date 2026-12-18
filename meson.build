@@ -58,10 +58,15 @@ if get_option('library')
     foreach header : run_command('find', 'include', '-type', 'f', '-name', '*.h', check: true).stdout().strip().split('\n')
         install_data(header, install_dir: get_option('includedir') / header.split('/')[1])
     endforeach
+    install_data('include/ymp.vapi', install_dir: get_option('prefix') / 'share/vala/vapi')
 else
     # single binary
     executable('ymp-cli', srcs+start, dependencies: deps, c_args: ['-Dymp_main=main', '-Dinvisible=extern'], link_args: l_args + lib_l_args, install: true)
 endif
+
+# Compatibility command names used by ymp1 scripts and shebangs.
+install_symlink('ymp', pointing_to: 'ymp-cli', install_dir: get_option('bindir'))
+install_symlink('ympsh', pointing_to: 'ymp-cli', install_dir: get_option('bindir'))
 
 # Misc
 if get_option('examples')

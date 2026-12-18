@@ -9,6 +9,7 @@
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <data/package.h>
+#include <data/repository.h>
 #include <utils/archive.h>
 #include <utils/color.h>
 #include <utils/error.h>
@@ -21,9 +22,23 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+static char *repo_uri_for(const char *base, const char *rel);
+
+static bool repo_index_valid(const char *path) {
+    char *data = readfile(path);
+    if (!data) {
+        return false;
+    }
+    char *area = yaml_get_area(data, "index");
+    bool valid = area && strlen(area) > 0;
+    free(area);
+    free(data);
+    return valid;
+}
+
 static int repo_update_op(const char *uri, const char *repo_name) {
-    char *metadata = str_replace(uri, "$uri", "ymp-index.yaml");
-    char *metadata_gpg = str_replace(uri, "$uri", "ymp-index.yaml.gpg");
+    char *metadata = repo_uri_for(uri, "ymp-index.yaml");
+    char *metadata_gpg = repo_uri_for(uri, "ymp-index.yaml.gpg");
     char *target = build_string("%s/%s/index/%s.yaml", get_value("DESTDIR"), STORAGE, repo_name);
     char *target_gpg = build_string("%s.gpg", target);
     char *keyring = build_string("%s/%s/gpg/%s.gpg", get_value("DESTDIR"), STORAGE, repo_name);
@@ -61,6 +76,11 @@ static int repo_update_op(const char *uri, const char *repo_name) {
             status = 1;
             goto repo_update_op_free;
         }
+    }
+    if (!repo_index_valid(tmp_target)) {
+        error_add(_("Invalid repository index: missing index area.\n"));
+        status = 1;
+        goto repo_update_op_free;
     }
     if (!move_file(tmp_target, target)) {
         char *msg = build_string(_("Failed to store repository index: %s\n"), target);
@@ -327,8 +347,8 @@ static int repo_index(const char *path) {
     for (size_t i = 0; i < cur; i++) {
         if (out[i].metadata) {
             fprintf(f, "%s", out[i].metadata);
-            fprintf(f, "    md5: %s\n", out[i].md5);
-            fprintf(f, "    sha256: %s\n", out[i].sha256);
+            fprintf(f, "    md5sum: %s\n", out[i].md5);
+            fprintf(f, "    sha256sum: %s\n", out[i].sha256);
             fprintf(f, "    size: %ld\n", (long) out[i].size);
             fprintf(f, "    uri: %s\n", out[i].uri);
         }
@@ -385,8 +405,198 @@ repo_del_free:
     return status;
 }
 
+static char *repo_uri_for(const char *base, const char *rel) {
+    if (!base) {
+        return strdup(rel ? rel : "");
+    }
+    if (strstr(base, "$uri")) {
+        return str_replace(base, "$uri", rel ? rel : "");
+    }
+    const char *suffix = rel ? rel : "";
+    while (*suffix == '/') {
+        suffix++;
+    }
+    size_t base_len = strlen(base);
+    size_t suffix_len = strlen(suffix);
+    char *ret = calloc(base_len + suffix_len + 2, 1);
+    if (!ret) {
+        return NULL;
+    }
+    memcpy(ret, base, base_len);
+    if (base_len > 0 && base[base_len - 1] != '/') {
+        ret[base_len++] = '/';
+    }
+    memcpy(ret + base_len, suffix, suffix_len);
+    return ret;
+}
+
+static int repo_list() {
+    char *destdir = get_value("DESTDIR");
+    char *sources = build_string("%s/%s/sources.list.d", destdir, STORAGE);
+    char **entries = listdir(sources);
+    for (size_t i = 0; entries && entries[i]; i++) {
+        if (entries[i][0] == '.') {
+            free(entries[i]);
+            continue;
+        }
+        char *path = build_string("%s/%s", sources, entries[i]);
+        if (isdir(path)) {
+            free(path);
+            free(entries[i]);
+            continue;
+        }
+        print("%s:\n", entries[i]);
+        char *data = readfile(path);
+        if (data) {
+            char **lines = split(data, "\n");
+            for (size_t l = 0; lines && lines[l]; l++) {
+                char *line = strip(lines[l]);
+                if (line && strlen(line) > 0) {
+                    print(" - %s\n", line);
+                }
+                free(line);
+                free(lines[l]);
+            }
+            free(lines);
+            free(data);
+        }
+        free(path);
+        free(entries[i]);
+    }
+    free(entries);
+    free(sources);
+    char *root_sources = build_string("%s/%s/sources.list", destdir, STORAGE);
+    if (isfile(root_sources)) {
+        print("sources.list:\n");
+        char *data = readfile(root_sources);
+        if (data) {
+            char **lines = split(data, "\n");
+            for (size_t l = 0; lines && lines[l]; l++) {
+                char *line = strip(lines[l]);
+                if (line && strlen(line) > 0) {
+                    print(" - %s\n", line);
+                }
+                free(line);
+                free(lines[l]);
+            }
+            free(lines);
+            free(data);
+        }
+    }
+    free(root_sources);
+    return 0;
+}
+
+static int repo_mirror(const char *uri) {
+    if (!uri || strlen(uri) == 0) {
+        error_add(_("Mirror URI is not defined.\n"));
+        return 1;
+    }
+    const char *target = get_value("target");
+    if (!target || strlen(target) == 0) {
+        target = ".";
+    }
+    create_dir(target);
+    char *index_url = repo_uri_for(uri, "ymp-index.yaml");
+    char *index_path = build_string("%s/ymp-index.yaml", target);
+    char *sig_url = NULL;
+    char *sig_path = NULL;
+    char *data = NULL;
+    Repository *repo = NULL;
+    int status = 0;
+    if (!fetch(index_url, index_path)) {
+        char *msg = build_string(_("Failed to fetch repository index: %s\n"), index_url);
+        error_add(msg);
+        free(msg);
+        status = 1;
+        goto mirror_free;
+    }
+    sig_url = repo_uri_for(uri, "ymp-index.yaml.gpg");
+    sig_path = build_string("%s/ymp-index.yaml.gpg", target);
+    if (!fetch_optional(sig_url, sig_path)) {
+        unlink(sig_path);
+    }
+    data = readfile(index_path);
+    if (!data) {
+        error_add(_("Failed to read mirrored repository index.\n"));
+        status = 1;
+        goto mirror_free;
+    }
+    char *index_area = yaml_get_area(data, "index");
+    if (!index_area || strlen(index_area) == 0) {
+        error_add(_("Invalid repository index: missing index area.\n"));
+        status = 1;
+        free(index_area);
+        goto mirror_free;
+    }
+    free(index_area);
+    repo = repository_new();
+    if (!repo) {
+        error_add(_("Failed to allocate repository.\n"));
+        status = 1;
+        goto mirror_free;
+    }
+    repository_load_from_data(repo, data);
+    bool mirror_binary = !get_bool("no-package");
+    bool mirror_source = !get_bool("no-source");
+    for (size_t i = 0; i < repo->package_count; i++) {
+        Package *pkg = repo->packages[i];
+        if (!pkg || (pkg->is_source ? !mirror_source : !mirror_binary)) {
+            continue;
+        }
+        char *rel = yaml_get_value(pkg->metadata, "uri");
+        if (!rel || strlen(rel) == 0) {
+            free(rel);
+            continue;
+        }
+        char *remote = repo_uri_for(uri, rel);
+        char *local = build_string("%s/%s", target, rel[0] == '/' ? rel + 1 : rel);
+        info(_("Mirroring: %s\n"), rel);
+        if (!fetch(remote, local)) {
+            char *msg = build_string(_("Failed to mirror package: %s\n"), remote);
+            error_add(msg);
+            free(msg);
+            status = 1;
+        }
+        free(remote);
+        free(local);
+        free(rel);
+    }
+    repository_unref(repo);
+mirror_free:
+    free(data);
+    free(sig_url);
+    free(sig_path);
+    free(index_url);
+    free(index_path);
+    return status;
+}
+
+static int repo_add_with_gpg(const char *uri, const char *name) {
+    char *key_url = repo_uri_for(uri, "ymp-index.yaml.asc");
+    char *safe_name = str_replace(name, "/", "-");
+    char *destdir = get_value("DESTDIR");
+    char *key_path = build_string("%s/tmp/ymp-%s.asc",
+                                  iseq(destdir, "/") ? "" : destdir, safe_name);
+    char *parent = strdup(key_path);
+    create_dir(dirname(parent));
+    free(parent);
+    bool status = fetch_optional(key_url, key_path) && gpg_add_key(key_path, safe_name);
+    if (!status) {
+        char *msg = build_string(_("Failed to add repository GPG key: %s\n"), safe_name);
+        error_add(msg);
+        free(msg);
+    }
+    unlink(key_path);
+    free(key_path);
+    free(safe_name);
+    free(key_url);
+    return status ? 0 : 1;
+}
+
 static int repo_main(void **args) {
     char **vargs = (char **) args;
+    const char *mirror_value = get_value("mirror");
     if (get_bool("update")) {
         return repo_update();
     } else if (get_bool("add")) {
@@ -398,9 +608,32 @@ static int repo_main(void **args) {
             error_add(_("Repository name is not defined. Use --name=xxx\n"));
             return 1;
         }
-        return repo_add(vargs[0]);
+        int status = repo_add(vargs[0]);
+        if (status == 0 && get_bool("with-gpg")) {
+            status = repo_add_with_gpg(vargs[0], get_value("name"));
+        }
+        return status;
     } else if (get_bool("remove")) {
         return repo_del();
+    } else if (get_bool("list")) {
+        return repo_list();
+    } else if (get_bool("mirror") ||
+               (mirror_value && strlen(mirror_value) > 0 &&
+                !iseq(mirror_value, "false"))) {
+        const char *uri = (vargs && vargs[0]) ? vargs[0] : NULL;
+        if (!uri && mirror_value && !iseq(mirror_value, "true")) {
+            uri = mirror_value;
+        }
+        int status = repo_mirror(uri);
+        if (status == 0 && get_bool("index")) {
+            const char *target = get_value("target");
+            const char *name = get_value("name");
+            if (target && strlen(target) > 0 && name && strlen(name) > 0 &&
+                strlen(get_value("repicent")) > 0) {
+                status = repo_index(target);
+            }
+        }
+        return status;
     } else if (get_bool("index")) {
         if (!vargs || !vargs[0]) {
             error_add(_("Package path is not specified.\n"));
@@ -414,18 +647,24 @@ static int repo_main(void **args) {
 void repo_init(OperationManager *manager) {
     Operation op;
     op.name = "repo";
-    op.alias = "";
+    op.alias = "repository";
     op.description = _("Repository operations");
     op.min_args = 0;
     op.help = help_new();
     help_add_parameter(op.help, "--update", _("update repository indexes"));
     help_add_parameter(op.help, "--add", _("add a repository URI (requires --name)"));
     help_add_parameter(op.help, "--remove", _("remove a repository (requires --name)"));
+    help_add_parameter(op.help, "--list", _("list repository files"));
+    help_add_parameter(op.help, "--mirror", _("mirror repository"));
     help_add_parameter(op.help, "--index", _("create repository index from PATH"));
+    help_add_parameter(op.help, "--with-gpg", _("fetch and add repository gpg key"));
+    help_add_parameter(op.help, "--no-package", _("do not mirror binary packages"));
+    help_add_parameter(op.help, "--no-source", _("do not mirror source packages"));
     help_add_parameter(op.help, "--name", _("repository name"));
     help_add_parameter(op.help, "--move", _("reorganize package files while indexing"));
     help_add_parameter(op.help, "--repicent", _("gpg recipient for signing the index"));
-    help_add_string(op.help, _("URI : repository URI for --add"));
+    help_add_parameter(op.help, "--target", _("target mirror directory"));
+    help_add_string(op.help, _("URI : repository URI for --add or --mirror"));
     help_add_string(op.help, _("PATH : package directory for --index"));
     op.call = (callback) repo_main;
     operation_register(manager, op);

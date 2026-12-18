@@ -36,4 +36,14 @@ char** parse_args(char** args, bool free_strings);
  */
 int run_script(const char* script);
 
+/**
+ * @brief Runs an interactive ympsh shell on standard input.
+ *
+ * Reads commands line by line, prompting when standard input is a terminal.
+ * Multi-line if/while blocks are collected until their matching terminator.
+ *
+ * @return The status of the last executed command (0 on EOF).
+ */
+int run_interactive_shell(void);
+
 #endif

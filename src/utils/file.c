@@ -387,9 +387,11 @@ visible bool move_file(const char *src, const char *dest) {
     debug("Move file: %s -> %s\n", src, dest);
     int status = rename(src, dest);
     if (status < 0) {
-        if (copy_file(src, dest)) {
-            unlink(src);
-        } else {
+        struct stat st;
+        bool moved = lstat(src, &st) == 0 && S_ISDIR(st.st_mode)
+                         ? (copy_directory(src, dest) && remove_all(src))
+                         : (copy_file(src, dest) && unlink(src) == 0);
+        if (!moved) {
             perror("Failed to move file!");
             char *msg = build_string("Failed to move file: %s -> %s\n", src ? src : "", dest ? dest : "");
             error_add(msg);

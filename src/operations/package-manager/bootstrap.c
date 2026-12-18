@@ -16,6 +16,49 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+static char *bootstrap_uri_for(const char *base, const char *rel) {
+    if (!base) {
+        return strdup(rel ? rel : "");
+    }
+    if (strstr(base, "$uri")) {
+        return str_replace(base, "$uri", rel ? rel : "");
+    }
+    const char *suffix = rel ? rel : "";
+    while (*suffix == '/') {
+        suffix++;
+    }
+    size_t base_len = strlen(base);
+    size_t suffix_len = strlen(suffix);
+    char *ret = calloc(base_len + suffix_len + 2, 1);
+    if (!ret) {
+        return NULL;
+    }
+    memcpy(ret, base, base_len);
+    if (base_len > 0 && base[base_len - 1] != '/') {
+        ret[base_len++] = '/';
+    }
+    memcpy(ret + base_len, suffix, suffix_len);
+    return ret;
+}
+
+static char *find_chroot_binary(void) {
+    char *chroot = which("chroot");
+    if (!chroot) {
+        chroot = strdup("chroot");
+    }
+    if (chroot && !strchr(chroot, '/')) {
+        const char *candidates[] = { "/usr/sbin/chroot", "/sbin/chroot", "/usr/bin/chroot", NULL };
+        for (size_t c = 0; candidates[c]; c++) {
+            if (access(candidates[c], X_OK) == 0) {
+                free(chroot);
+                chroot = strdup(candidates[c]);
+                break;
+            }
+        }
+    }
+    return chroot;
+}
+
 static int bootstrap_main(char **args) {
     if (geteuid() != 0) {
         error_add(_("You must be root!\n"));
@@ -43,6 +86,10 @@ static int bootstrap_main(char **args) {
 
     char *repo = strdup(mirror);
     char *rootfs = strdup(destdir);
+    char *storage = NULL;
+    int status = 0;
+    bool original_no_sysconf = get_bool("no-sysconf");
+    bool changed_no_sysconf = false;
     info(_("Creating bootstrap.\n"));
 
     const char *basedir[] = { "dev", "sys", "proc", "run", NULL };
@@ -57,7 +104,7 @@ static int bootstrap_main(char **args) {
     chmod(tmpdir, 0777);
     free(tmpdir);
 
-    char *storage = build_string("%s/%s", rootfs, STORAGE);
+    storage = build_string("%s/%s", rootfs, STORAGE);
     create_dir(storage);
     const char *storage_dirs[] = {
         "index", "packages", "metadata", "files", "links", "gpg",
@@ -72,8 +119,8 @@ static int bootstrap_main(char **args) {
     chmod(gpgdir, 0700);
     free(gpgdir);
 
-    bool sysconf = get_bool("no-sysconf");
     set_bool("no-sysconf", true);
+    changed_no_sysconf = true;
 
     char *resolv = build_string("%s/etc/resolv.conf", rootfs);
     if (!copy_file("/etc/resolv.conf", resolv)) {
@@ -94,6 +141,15 @@ static int bootstrap_main(char **args) {
     free(repo_line);
     free(sources_file);
 
+    char *root_sources = build_string("%s/sources.list", storage);
+    writefile(root_sources, "");
+    if (!isfile(root_sources)) {
+        char *msg = build_string(_("Failed to write repository source list: %s\n"), root_sources);
+        error_add(msg);
+        free(msg);
+    }
+    free(root_sources);
+
     char *restricted_file = build_string("%s/restricted.list", storage);
     writefile(restricted_file, "/data/user\n");
     if (!isfile(restricted_file)) {
@@ -103,7 +159,7 @@ static int bootstrap_main(char **args) {
     }
     free(restricted_file);
 
-    char *key_url = str_replace(repo, "$uri", "ymp-index.yaml.asc");
+    char *key_url = bootstrap_uri_for(repo, "ymp-index.yaml.asc");
     char *key_file = build_string("%s/tmp/main.asc", rootfs);
     if (fetch(key_url, key_file)) {
         if (!gpg_add_key(key_file, "main")) {
@@ -118,7 +174,6 @@ static int bootstrap_main(char **args) {
     free(key_file);
     free(key_url);
 
-    int status = 0;
     bool previous_update = get_bool("update");
     set_bool("update", true);
     char *repo_args[] = { NULL };
@@ -126,11 +181,7 @@ static int bootstrap_main(char **args) {
     set_bool("update", previous_update);
     if (status != 0) {
         error_add(_("Repository update failed.\n"));
-        set_bool("no-sysconf", sysconf);
-        free(repo);
-        free(rootfs);
-        free(storage);
-        return status;
+        goto bootstrap_free;
     }
 
     char *base_packages[] = { "busybox", "base-files", "glibc", NULL };
@@ -152,52 +203,40 @@ static int bootstrap_main(char **args) {
         }
     }
     if (status != 0) {
-        set_bool("no-sysconf", sysconf);
-        free(repo);
-        free(rootfs);
-        free(storage);
-        return status;
+        goto bootstrap_free;
     }
 
-    for (size_t i = 0; base_packages[i]; i++) {
-        char *state = build_string("%s/sysconf/%s", storage, base_packages[i]);
-        create_dir(state);
-        free(state);
-
-        char *hook = build_string("/etc/sysconf.d/%s", base_packages[i]);
-        char *chroot = which("chroot");
-        if (!chroot) {
-            chroot = strdup("chroot");
-        }
-        if (!strchr(chroot, '/')) {
-            const char *candidates[] = { "/usr/sbin/chroot", "/sbin/chroot", "/usr/bin/chroot", NULL };
-            for (size_t c = 0; candidates[c]; c++) {
-                if (access(candidates[c], X_OK) == 0) {
-                    free(chroot);
-                    chroot = strdup(candidates[c]);
-                    break;
-                }
-            }
-        }
-        char *cmd[] = { chroot, rootfs, hook, NULL };
+    char *ldconfig = build_string("%s/sbin/ldconfig", rootfs);
+    if (access(ldconfig, X_OK) == 0) {
+        char *chroot = find_chroot_binary();
+        char *cmd[] = { chroot, rootfs, "/sbin/ldconfig", NULL };
         if (run_args(cmd) != 0) {
-            char *msg = build_string(_("Failed to run sysconf hook: %s\n"), hook);
-            error_add(msg);
-            free(msg);
+            warning(_("Failed to run ldconfig in target rootfs.\n"));
         }
         free(chroot);
-        free(hook);
+    }
+    free(ldconfig);
+
+    if (args && args[0]) {
+        status = operation_main(global->manager, "install", args);
+        if (status != 0) {
+            goto bootstrap_free;
+        }
     }
 
-    status = operation_main(global->manager, "install", args);
-    set_bool("no-sysconf", sysconf);
-    if (status == 0) {
+    set_bool("no-sysconf", original_no_sysconf);
+    changed_no_sysconf = false;
+    if (!original_no_sysconf) {
         status = operation_main(global->manager, "sysconf", args);
         if (status != 0) {
             error_add(_("Sysconf operation failed.\n"));
         }
     }
 
+bootstrap_free:
+    if (changed_no_sysconf) {
+        set_bool("no-sysconf", original_no_sysconf);
+    }
     free(repo);
     free(rootfs);
     free(storage);

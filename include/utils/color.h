@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdbool.h>
 
 #include <ncurses.h>
 
@@ -25,5 +26,12 @@
  * @param ...   Format arguments
  */
 void color_print(bool bold, int color, const char *fmt, ...);
+
+/**
+ * @brief Enable or disable ANSI color escapes globally.
+ *
+ * @param enabled If false, color_print emits plain text without escapes.
+ */
+void color_set_enabled(bool enabled);
 
 #endif

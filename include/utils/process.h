@@ -53,6 +53,18 @@ void single_instance();
  */
 int run_args(char *args[]);
 
+/**
+ * @brief Executes a command with its output discarded.
+ *
+ * Behaves like run_args(), but redirects the child's standard output and
+ * standard error streams to /dev/null.
+ *
+ * @param args NULL terminated argument array.
+ *
+ * @return int Exit status of the child process.
+ */
+int run_args_silent(char *args[]);
+
 
 /**
  * @brief Searches for the full path of a command in the system's PATH environment variable.

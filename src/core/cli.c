@@ -33,9 +33,14 @@ visible int ymp_main(int argc, char **argv) {
         ymp_unref(ymp);
         return 0;
     }
+    const char *prog = strrchr(argv[0], '/');
+    prog = prog ? prog + 1 : argv[0];
+    bool as_ympsh = iseq(prog, "ympsh");
     char **args = argc > 1 ? parse_args(argv + 1, false) : NULL;
     if (!args || !args[0]) {
-        if (iseq(variable_get_value(ymp->variables, "help"), "true")) {
+        if (as_ympsh) {
+            ymp_add(ymp, "shell", NULL);
+        } else if (iseq(variable_get_value(ymp->variables, "help"), "true")) {
             ymp_add(ymp, "help", NULL);
         } else {
             print(_("Please provide a command. Use 'ymp help' for usage information.\n"));
@@ -44,12 +49,7 @@ visible int ymp_main(int argc, char **argv) {
             return 1;
         }
     } else if (isfile(args[0])) {
-        char *script = readfile(args[0]);
-        int script_status = script ? run_script(script) : 1;
-        free(script);
-        fflush(NULL);
-        ymp_unref(ymp);
-        return script_status;
+        ymp_add(ymp, "shell", (void *) args);
     } else {
         ymp_add(ymp, args[0], args[1] ? (void *) (args + 1) : NULL);
     }

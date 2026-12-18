@@ -337,6 +337,45 @@ visible bool package_download(Package *p, const char *repo_uri) {
         char *msg = build_string("Failed to fetch package: %s\n", uri);
         error_add(msg);
         free(msg);
+    } else {
+        // Verify package checksum against repository index metadata.
+        char *md5 = yaml_get_value(p->metadata, "md5sum");
+        if (!md5 || strlen(md5) == 0) {
+            free(md5);
+            md5 = yaml_get_value(p->metadata, "md5");
+        }
+        if (md5 && strlen(md5) > 0) {
+            char *actual = calculate_md5(p->path);
+            if (!actual || !iseq(actual, md5)) {
+                char *msg = build_string(_("Package md5sum mismatch: %s\n"), p->name ? p->name : uri);
+                error_add(msg);
+                free(msg);
+                status = false;
+            }
+            free(actual);
+        }
+        free(md5);
+        if (status) {
+            char *sha256 = yaml_get_value(p->metadata, "sha256sum");
+            if (!sha256 || strlen(sha256) == 0) {
+                free(sha256);
+                sha256 = yaml_get_value(p->metadata, "sha256");
+            }
+            if (sha256 && strlen(sha256) > 0) {
+                char *actual = calculate_sha256(p->path);
+                if (!actual || !iseq(actual, sha256)) {
+                    char *msg = build_string(_("Package sha256sum mismatch: %s\n"), p->name ? p->name : uri);
+                    error_add(msg);
+                    free(msg);
+                    status = false;
+                }
+                free(actual);
+            }
+            free(sha256);
+        }
+        if (!status) {
+            unlink(p->path);
+        }
     }
     // Cleanup
     free(pkgname);
@@ -426,7 +465,7 @@ visible bool package_extract(Package *pkg) {
     // If package is source, build instead of extract
     if (pkg->is_source) {
         // Extract source package to the cache
-        char *cache = build_string("%s/cache/%s-%s", BUILD_DIR, pkg->name, pkg->version);
+        char *cache = build_string("%s/cache/%s-%s", get_value("BUILD_DIR"), pkg->name, pkg->version);
         if (!cache) {
             free(rootfs);
             free(metadata_dir);

@@ -4,6 +4,9 @@
 #include <core/ymp.h>
 #include <utils/color.h>
 static int print(void **args) {
+    if (get_bool("quiet")) {
+        return 0;
+    }
     size_t i = 0;
     for (i = 0; args && args[i]; i++) {
         printf("%s", i > 0 ? " " : "");

@@ -37,7 +37,20 @@ typedef void (*FetchProgressCallback)(const char* url, size_t downloaded, size_t
  * @endcode
  */
 bool fetch_with_progress(const char* url, const char* path, FetchProgressCallback cb, void* userdata);
+
+/**
+ * @brief Downloads a file if it is available without reporting errors.
+ *
+ * This is used for optional resources such as detached signatures. Failures
+ * are silent and do not queue an application error.
+ *
+ * @param url The URL to download from.
+ * @param path The local file path to save to.
+ * @return true if the download succeeded, false otherwise.
+ */
+bool fetch_optional(const char* url, const char* path);
 #define fetch(A, B) fetch_with_progress(A, B, NULL, NULL)
+#define fetch_if_available(A, B) fetch_optional(A, B)
 
 #endif
 

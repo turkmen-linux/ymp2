@@ -10,7 +10,7 @@ static int exec_fn(char **args) {
     char *orig = args[0];
     char *cmd = which(args[0]);
     args[0] = cmd;
-    int ret = run_args(args);
+    int ret = get_bool("silent") ? run_args_silent(args) : run_args(args);
     args[0] = orig;
     char *exit_str = int_to_string(ret);
     set_value("EXIT_CODE", exit_str);
@@ -24,6 +24,7 @@ void exec_init(OperationManager *manager) {
     op.name = "exec";
     op.alias = "exec:run";
     op.help = help_new();
+    help_add_parameter(op.help, "--silent", _("run without output"));
     help_add_string(op.help, _("COMMAND [ARGS]... : command to execute"));
     op.description = _("Execute command");
     op.min_args = 1;

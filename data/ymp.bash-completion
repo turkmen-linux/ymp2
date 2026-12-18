@@ -1,0 +1,43 @@
+# bash completion for ymp
+_ymp_operations() {
+    command ymp help --no-color 2>/dev/null | awk -F' : ' '/ : / { gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1 }'
+}
+
+_ymp_complete() {
+    local cur prev op opts
+    COMPREPLY=()
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    if [[ ${COMP_CWORD} -eq 1 ]]; then
+        COMPREPLY=( $(compgen -W "$(_ymp_operations)" -- "${cur}") )
+        return 0
+    fi
+
+    case "${COMP_WORDS[1]}" in
+        install)
+            if [[ "${prev}" == "install" ]]; then
+                COMPREPLY=( $(compgen -W "$(command ymp list --available --no-color 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "::") { print $(i-1); break }}')" -- "${cur}") )
+            fi
+            ;;
+        remove)
+            if [[ "${prev}" == "remove" ]]; then
+                COMPREPLY=( $(compgen -W "$(command ymp list --installed --no-color 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "::") { print $(i-1); break }}')" -- "${cur}") )
+            fi
+            ;;
+    esac
+
+    op=""
+    for token in "${COMP_WORDS[@]:1}"; do
+        case "${token}" in
+            -*) ;;
+            *) op="${token}"; break ;;
+        esac
+    done
+    if [[ -n "${op}" ]]; then
+        opts=$(command ymp "${op}" --help --no-color 2>/dev/null | sed -n 's/^  \(--[a-zA-Z0-9:_-]*\).*/\1/p')
+        COMPREPLY+=( $(compgen -W "${opts}" -- "${cur}") )
+    fi
+}
+
+complete -F _ymp_complete ymp ymp-cli ympsh

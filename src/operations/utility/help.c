@@ -36,6 +36,9 @@ static int help_op(char *name) {
 }
 
 static int help_main(char **args) {
+    if (get_bool("quiet")) {
+        return 0;
+    }
     int cnt = 0;
     for (size_t i = 0; args && args[i]; i++) {
         help_op(args[i]);

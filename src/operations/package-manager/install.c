@@ -115,6 +115,9 @@ static bool install_schedule(char *name, jobs *download_jobs, jobs *install_jobs
     // Resolve dependencies
     Package **res = resolve_dependency(name);
     if (res == NULL || res[0] == NULL) {
+        if (res != NULL && get_bool("ignore-satisfied")) {
+            return true;
+        }
         return false;
     }
     // Define jobs
@@ -198,6 +201,9 @@ static int install_main(char **args) {
         status = 1;
         goto install_main_free;
     }
+    if (get_bool("download-only")) {
+        goto install_main_free;
+    }
 
     jobs_run(install_jobs);
     if (install_jobs->failed) {
@@ -237,9 +243,12 @@ void install_init(OperationManager *manager) {
     op.call = (callback) install_main;
     op.help = help_new();
     help_add_parameter(op.help, "--ignore-dependency", _("disable dependency check"));
+    help_add_parameter(op.help, "--ignore-satisfied", _("ignore not satisfied packages"));
     help_add_parameter(op.help, "--reinstall", _("reinstall if already installed"));
     help_add_parameter(op.help, "--no-emerge", _("use binary package"));
     help_add_parameter(op.help, "--sync-single", _("sync quarantine after every package installation"));
+    help_add_parameter(op.help, "--download-only", _("download packages without installation"));
+    help_add_parameter(op.help, "--ignore-quarantine", _("disable quarantine validation"));
     help_add_parameter(op.help, "--upgrade", _("upgrade installed packages"));
     help_add_string(op.help, _("PACKAGE... : packages to install"));
     operation_register(manager, op);

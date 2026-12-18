@@ -176,6 +176,7 @@ The repository's `plugin/` directory builds these shared libraries when
 plugins are enabled:
 
 - `brainfuck` (`bf`) — Brainfuck interpreter/compiler
+- `code-runner` (`cdrn`) — job file runner for local build/test commands
 - `debian` (`deb`) — Debian package conversion and catalog helpers
 - `extract` (`x`) — archive extraction
 - `fetch` (`dl`, `download`, `wget`) — concurrent file downloader

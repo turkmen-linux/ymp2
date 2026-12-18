@@ -51,7 +51,8 @@ static int quarantine_validate_metadata(const char *name) {
     // check package is unsafe
     char *unsafe = area_data ? yaml_get_value(area_data, "unsafe") : NULL;
     if (unsafe && strcmp(unsafe, "true") == 0) {
-        if (strcmp(get_value("allow-unsafe"), "true") != 0) {
+        if (strcmp(get_value("allow-unsafe"), "true") != 0 &&
+            strcmp(get_value("unsafe"), "true") != 0) {
             warning(_("Package %s is marked as unsafe.\n"), name);
             error_add(_("Package is marked as unsafe.\n"));
             status = 1;
@@ -453,33 +454,43 @@ visible bool quarantine_validate() {
         return true;
     }
 
-    // Create a new job queue
-    jobs *j = jobs_new();
-
-    // Iterate through each metadata file
-    for (size_t i = 0; metadatas[i]; i++) {
-        // Check if the file has a .yaml extension
-        if (endswith(metadatas[i], ".yaml")) {
-            // Remove the .yaml extension for processing
-            metadatas[i][strlen(metadatas[i]) - 5] = '\0';
-            // Add a job to validate the corresponding files
-            jobs_add(j, (callback) quarantine_validate_metadata, basename(metadatas[i]), NULL);
-            jobs_add(j, (callback) quarantine_validate_files, basename(metadatas[i]), NULL);
-            jobs_add(j, (callback) quarantine_validate_links, basename(metadatas[i]), NULL);
+    bool status = false;
+    if (get_bool("ignore-quarantine")) {
+        warning(_("Quarantine validation disabled.\n"));
+        for (size_t i = 0; metadatas[i]; i++) {
+            if (endswith(metadatas[i], ".yaml")) {
+                metadatas[i][strlen(metadatas[i]) - 5] = '\0';
+            }
         }
-    }
+    } else {
+        // Create a new job queue
+        jobs *j = jobs_new();
 
-    // Run the jobs and check for failures
-    jobs_run(j);
-    bool status = j->failed;  // Capture the failure status
-    jobs_unref(j);            // Unreference the job queue
+        // Iterate through each metadata file
+        for (size_t i = 0; metadatas[i]; i++) {
+            // Check if the file has a .yaml extension
+            if (endswith(metadatas[i], ".yaml")) {
+                // Remove the .yaml extension for processing
+                metadatas[i][strlen(metadatas[i]) - 5] = '\0';
+                // Add a job to validate the corresponding files
+                jobs_add(j, (callback) quarantine_validate_metadata, basename(metadatas[i]), NULL);
+                jobs_add(j, (callback) quarantine_validate_files, basename(metadatas[i]), NULL);
+                jobs_add(j, (callback) quarantine_validate_links, basename(metadatas[i]), NULL);
+            }
+        }
+
+        // Run the jobs and check for failures
+        jobs_run(j);
+        status = j->failed;  // Capture the failure status
+        jobs_unref(j);            // Unreference the job queue
+    }
 
     // create leftover array
     array *leftover = array_new();
 
     // Sync if validation sucessfully
     if (!status) {
-        j = jobs_new();
+        jobs *j = jobs_new();
         j->fail_stop = false;  // dont stop when one fails
         // Iterate through each metadata file
         for (size_t i = 0; metadatas[i]; i++) {

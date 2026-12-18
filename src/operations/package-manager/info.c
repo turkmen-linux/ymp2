@@ -1,12 +1,18 @@
+#include <config.h>
 #include <libintl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <core/logger.h>
+#include <core/variable.h>
 #include <core/ymp.h>
 #include <data/dependency.h>
 #include <data/repository.h>
+#include <utils/array.h>
 #include <utils/color.h>
+#include <utils/file.h>
+#include <utils/string.h>
 #include <utils/yaml.h>
 
 static void dump_info(Package *pi) {
@@ -58,7 +64,127 @@ static bool print_info(Repository *repo, const char *arg) {
     return ret;
 }
 
+static Package *info_find_package(const char *name, Repository **repos, bool *owned) {
+    Package *pkg = package_new();
+    if (pkg && package_load_from_installed(pkg, name)) {
+        *owned = true;
+        return pkg;
+    }
+    if (pkg) {
+        package_unref(pkg);
+    }
+    if (repos) {
+        for (size_t i = 0; repos[i]; i++) {
+            Package *candidate = repository_get(repos[i], name, false);
+            if (candidate) {
+                *owned = false;
+                return candidate;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void info_collect_deps(const char *name, Repository **repos, array *seen, array *out) {
+    if (!name || array_has(seen, name)) {
+        return;
+    }
+    array_add(seen, name);
+    bool owned = false;
+    Package *pkg = info_find_package(name, repos, &owned);
+    if (pkg) {
+        for (size_t i = 0; pkg->dependencies && pkg->dependencies[i]; i++) {
+            info_collect_deps(pkg->dependencies[i], repos, seen, out);
+        }
+        if (owned) {
+            package_unref(pkg);
+        }
+    }
+    array_add(out, name);
+}
+
+static void info_collect_revdeps(const char *target, array *seen, array *out) {
+    char *destdir = get_value("DESTDIR");
+    char *metadata = build_string("%s/%s/metadata", destdir, STORAGE);
+    char **entries = listdir(metadata);
+    for (size_t i = 0; entries && entries[i]; i++) {
+        if (!endswith(entries[i], ".yaml")) {
+            free(entries[i]);
+            continue;
+        }
+        size_t len = strlen(entries[i]) - 5;
+        char *name = calloc(len + 1, 1);
+        if (name) {
+            memcpy(name, entries[i], len);
+            if (!array_has(seen, name)) {
+                Package *pkg = package_new();
+                if (pkg && package_load_from_installed(pkg, name)) {
+                    for (size_t j = 0; pkg->dependencies && pkg->dependencies[j]; j++) {
+                        if (iseq(pkg->dependencies[j], target)) {
+                            array_add(seen, name);
+                            array_add(out, name);
+                            info_collect_revdeps(name, seen, out);
+                            break;
+                        }
+                    }
+                }
+                if (pkg) {
+                    package_unref(pkg);
+                }
+            }
+            free(name);
+        }
+        free(entries[i]);
+    }
+    free(entries);
+    free(metadata);
+}
+
+static void info_print_names(array *names) {
+    size_t len = 0;
+    char **items = array_get(names, &len);
+    for (size_t i = 0; i < len; i++) {
+        print("%s%s", i ? " " : "", items[i]);
+        free(items[i]);
+    }
+    free(items);
+    print("\n");
+}
+
+static int info_graph(char **args) {
+    bool deps = get_bool("deps");
+    bool revdeps = get_bool("revdeps");
+    Repository **repos = NULL;
+    if (deps) {
+        repos = resolve_begin();
+    }
+    for (size_t i = 0; args && args[i]; i++) {
+        array *seen = array_new();
+        array *out = array_new();
+        if (deps) {
+            info_collect_deps(args[i], repos, seen, out);
+        } else if (revdeps) {
+            array_add(seen, args[i]);
+            array_add(out, args[i]);
+            info_collect_revdeps(args[i], seen, out);
+        }
+        info_print_names(out);
+        array_unref(seen);
+        array_unref(out);
+    }
+    if (repos) {
+        resolve_end(repos);
+    }
+    return 0;
+}
+
 static int info_main(char **args) {
+    if (get_bool("quiet")) {
+        return 0;
+    }
+    if (get_bool("deps") || get_bool("revdeps")) {
+        return info_graph(args);
+    }
     // init memory
     size_t len = 0;
     for (len = 0; args[len]; len++)
@@ -104,6 +230,8 @@ void info_init(OperationManager *manager) {
     op.min_args = 1;
     op.call = (callback) info_main;
     op.help = help_new();
+    help_add_parameter(op.help, "--deps", _("list required packages"));
+    help_add_parameter(op.help, "--revdeps", _("list packages requiring package"));
     help_add_string(op.help, _("PACKAGE... : packages to show information for"));
     operation_register(manager, op);
 }

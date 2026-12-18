@@ -72,13 +72,23 @@ visible char *which(char *cmd) {
 }
 
 extern char **environ;
-visible int run_args(char *args[]) {
+static int run_args_internal(char *args[], bool silent) {
     pid_t pid = fork();
     int status = 0;
     char *tmp = join(" ", args);
     debug("%s\n", tmp);
     free(tmp);
     if (pid == 0) {
+        if (silent) {
+            int devnull = open("/dev/null", O_WRONLY);
+            if (devnull >= 0) {
+                dup2(devnull, STDOUT_FILENO);
+                dup2(devnull, STDERR_FILENO);
+                if (devnull > STDERR_FILENO) {
+                    close(devnull);
+                }
+            }
+        }
         execvp(args[0], args);
         perror("exec failed");
         _exit(EXIT_FAILURE);
@@ -98,4 +108,12 @@ visible int run_args(char *args[]) {
         return 128 + WTERMSIG(status);
     }
     return 1;
+}
+
+visible int run_args(char *args[]) {
+    return run_args_internal(args, false);
+}
+
+visible int run_args_silent(char *args[]) {
+    return run_args_internal(args, true);
 }

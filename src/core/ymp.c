@@ -13,6 +13,7 @@
 
 #include <core/logger.h>
 #include <core/ymp.h>
+#include <utils/color.h>
 #include <utils/error.h>
 #include <utils/file.h>
 #include <utils/process.h>
@@ -77,9 +78,10 @@ static void gettext_init() {
 static void load_default_variables(VariableManager *manager) {
     variable_set_value_read_only(manager, "VERSION", VERSION);
 #ifdef PLUGIN_SUPPORT
-    variable_set_value_read_only(manager, "plugindir", PLUGINDIR);
+    variable_set_value(manager, "plugindir", PLUGINDIR);
 #endif
     // build
+    variable_set_value(manager, "BUILD_DIR", BUILD_DIR);
     variable_set_value(manager, "build:cc", "gcc");
     variable_set_value(manager, "build:cxx", "g++");
     variable_set_value(manager, "build:cflags", "-O2 -s");
@@ -88,6 +90,122 @@ static void load_default_variables(VariableManager *manager) {
     // install
     variable_set_value(manager, "DESTDIR", "/");
     variable_set_value(manager, "no-emerge", "false");
+}
+
+static char *config_trim(char *value) {
+    if (!value) {
+        return value;
+    }
+    while (*value == ' ' || *value == '\t' || *value == '\r') {
+        value++;
+    }
+    char *end = value + strlen(value);
+    while (end > value && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r')) {
+        end--;
+    }
+    *end = '\0';
+    return value;
+}
+
+static void config_set_build(VariableManager *manager, const char *key, const char *value) {
+    if (strcmp(key, "directory") == 0) {
+        size_t len = strlen(value);
+        if (len > 0 && value[len - 1] != '/') {
+            char *dir = build_string("%s/", value);
+            variable_set_value(manager, "BUILD_DIR", dir);
+            free(dir);
+        } else {
+            variable_set_value(manager, "BUILD_DIR", value);
+        }
+    } else if (strcmp(key, "jobs") == 0) {
+        variable_set_value(manager, "build:jobs", value);
+    } else if (strcmp(key, "cc") == 0) {
+        variable_set_value(manager, "build:cc", value);
+    } else if (strcmp(key, "cflags") == 0) {
+        variable_set_value(manager, "build:cflags", value);
+    } else if (strcmp(key, "cxxflags") == 0) {
+        variable_set_value(manager, "build:cxxflags", value);
+    } else if (strcmp(key, "ldflags") == 0) {
+        variable_set_value(manager, "build:ldflags", value);
+    } else if (strcmp(key, "target") == 0) {
+        variable_set_value(manager, "build:target", value);
+    } else if (strcmp(key, "debug") == 0) {
+        variable_set_value(manager, "build:debug", value);
+    }
+}
+
+static void config_set_ymp(VariableManager *manager, const char *key, const char *value) {
+    if (strcmp(key, "use") == 0) {
+        // ymp1's "all" means enable all use flags, which is ymp2's default.
+        if (strcmp(value, "all") != 0 && strlen(value) > 0) {
+            variable_set_value(manager, "build:use", value);
+        }
+    } else if (strcmp(key, "allow-oem") == 0 || strcmp(key, "unblock") == 0 ||
+               strcmp(key, "useragent") == 0 || strcmp(key, "compress") == 0 ||
+               strcmp(key, "no-emerge") == 0 || strcmp(key, "debug") == 0 ||
+               strcmp(key, "verbose") == 0) {
+        variable_set_value(manager, key, value);
+    }
+}
+
+// ymp1 stored persistent settings in /etc/ymp.yaml. Load the compatible
+// subset into ymp2 runtime variables; command-line options are parsed later
+// and override these values.
+static void load_config_file(VariableManager *manager) {
+    const char *config_path = "/etc/ymp.yaml";
+    const char *destdir = variable_get_value(manager, "DESTDIR");
+    char *scoped = NULL;
+    if (destdir && destdir[0] != '\0' && strcmp(destdir, "/") != 0) {
+        scoped = build_string("%s/etc/ymp.yaml", destdir);
+        if (isfile(scoped)) {
+            config_path = scoped;
+        }
+    }
+    char *data = isfile(config_path) ? readfile(config_path) : NULL;
+    free(scoped);
+    if (!data) {
+        return;
+    }
+    char section[64] = "";
+    char *save = NULL;
+    for (char *line = strtok_r(data, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        size_t indent = 0;
+        while (line[indent] == ' ' || line[indent] == '\t') {
+            indent++;
+        }
+        char *content = config_trim(line + indent);
+        if (*content == '\0' || *content == '#') {
+            continue;
+        }
+        char *colon = strchr(content, ':');
+        if (!colon) {
+            continue;
+        }
+        *colon = '\0';
+        char *key = config_trim(content);
+        char *value = config_trim(colon + 1);
+        if (strstr(value, " #")) {
+            *strstr(value, " #") = '\0';
+            value = config_trim(value);
+        }
+        if (indent == 0) {
+            snprintf(section, sizeof(section), "%s", key);
+            continue;
+        }
+        size_t value_len = strlen(value);
+        if (value_len >= 2 &&
+            ((value[0] == '"' && value[value_len - 1] == '"') ||
+             (value[0] == '\'' && value[value_len - 1] == '\''))) {
+            value[value_len - 1] = '\0';
+            value++;
+        }
+        if (strcmp(section, "ymp") == 0) {
+            config_set_ymp(manager, key, value);
+        } else if (strcmp(section, "build") == 0) {
+            config_set_build(manager, key, value);
+        }
+    }
+    free(data);
 }
 
 visible Ymp *ymp_init() {
@@ -109,6 +227,7 @@ visible Ymp *ymp_init() {
     ymp->manager = operation_manager_new();  // Operation manager.
     ymp->variables = variable_manager_new();
     load_default_variables(ymp->variables);
+    load_config_file(ymp->variables);
     ymp->errors = array_new();
     // Fill private space
     ymp->priv_data = (void *) queue_init();
@@ -174,8 +293,13 @@ visible void ymp_add(Ymp *ymp, const char *name, void *args) {
 }
 
 static void ymp_set_logger_status() {
-    logger_set_status(DEBUG, get_bool("debug"));
-    logger_set_status(INFO, get_bool("verbose"));
+    bool quiet = get_bool("quiet");
+    color_set_enabled(!get_bool("no-color"));
+    logger_set_status(PRINT, !quiet);
+    logger_set_status(DEBUG, get_bool("debug") && !quiet);
+    logger_set_status(INFO, get_bool("verbose") && !quiet);
+    logger_set_status(WARNING, !quiet && !get_bool("ignore-warning"));
+    logger_set_status(ERROR, true);
 }
 
 visible int ymp_run(Ymp *ymp) {

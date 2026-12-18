@@ -24,11 +24,15 @@ example_1.0_1_x86_64.ymp
 - `files` — regular file list with SHA-1 hashes.
 - `links` — symlink list and targets.
 - `data.tar.gz` — tar+gzip payload rooted at the filesystem root (`/`).
+  With `--compress=xz` the payload is `data.tar.xz`; with `--compress=none`
+  it is an uncompressed `data.tar`. Legacy ymp1-built packages may also
+  include `icon.svg`.
 
 When installing, the package archive is extracted into a temporary area,
-`data.tar.gz` is verified against `archive-hash`, and its content is
-extracted into the quarantine root filesystem. The `files`, `links` and
-`metadata.yaml` files are moved to the installed package storage.
+the payload (`data.tar*`) is verified against `archive-hash`, and its
+content is extracted into the quarantine root filesystem. The `files`,
+`links` and `metadata.yaml` files are moved to the installed package
+storage.
 
 ## Source Package Layout
 
@@ -77,7 +81,10 @@ Fields:
   resolution).
 - `unsafe: true` — marks a package that requires `--unsafe` during
   extraction and `--allow-unsafe` during quarantine validation.
-- `archive-hash` — SHA-1 hash of `data.tar.gz`, checked during extraction.
+- `archive-hash` — SHA-1 hash of the payload archive, checked during
+  extraction.
+- `archive-size` — payload size recorded by legacy ymp1-compatible builds
+  (optional).
 
 ### Source package metadata
 
@@ -107,7 +114,9 @@ ymp:
 ```
 
 `use-flags` lists both `uses` and `uses_extra` flags; each `<flag>-depends`
-section lists dependencies associated with that flag.
+section lists dependencies associated with that flag. Legacy ymp1-compatible
+builds record source entries under `archive` instead of `source`; both forms
+are accepted by the package code.
 
 ## `files` Manifest
 
@@ -154,8 +163,8 @@ index:
     arch: x86_64
     depends:
       - foo
-    md5: ...
-    sha256: ...
+    md5sum: ...
+    sha256sum: ...
     size: 123456
     uri: /e/example/example_1.0_1_x86_64.ymp
   source:
@@ -163,17 +172,25 @@ index:
     version: 1.0
     description: example package
     release: 1
+    md5sum: ...
+    sha256sum: ...
+    size: 123456
     uri: /e/example/example_1.0_1_source.ymp
 ```
 
-- `index.name` is used to locate the repository source file under
+- `index.name` is stored by `repo --index`; when loading a cached repository
+  index, it is used to locate the repository source file under
   `${DESTDIR}${STORAGE}/sources.list.d/`; if it is missing, `main` is used
   as a fallback.
 - `index.date` is the generation timestamp.
 - Each `package`/`source` section contains package metadata plus `uri`,
-  `md5`, `sha256` and `size`. The `uri` is joined to the repository URI by
-  replacing `$uri` in the repository source URI with that value.
+  `md5sum`, `sha256sum` and `size`. During downloads, legacy `md5`/`sha256`
+  key names are also accepted when `md5sum`/`sha256sum` are absent. The
+  `uri` is joined to the repository URI by replacing `$uri` in the
+  repository source URI with that value, or appending the relative path
+  when the source URI has no `$uri` placeholder.
 - During `repo --index`, the index is signed with GPG, producing
   `ymp-index.yaml.gpg`. Repository updates fetch both files, verify the
   signature with `${DESTDIR}${STORAGE}/gpg/<source-file-name>.gpg` and cache
   the result as `${DESTDIR}${STORAGE}/index/<source-file-name>.yaml`.
+  Updates reject an index that lacks an `index:` area.

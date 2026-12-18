@@ -6,8 +6,10 @@ ymp2 is a C implementation of the ymp package manager. The code base is
 split into a reusable `libymp` library, a command-line front end, package
 management operations and dynamically loaded plugins.
 
-The command-line executable installed by Meson is `ymp-cli`. It can also run
-an ympsh script passed as its first argument.
+The command-line executable installed by Meson is `ymp-cli`, with
+compatibility symlinks `ymp` and `ympsh`. It can also run an ympsh script
+passed as its first argument, and `ympsh` with no arguments starts the
+interactive shell.
 
 ## Project Structure
 
@@ -29,8 +31,12 @@ an ympsh script passed as its first argument.
 - **src/operations**:
   - **package-manager**: `bootstrap`, `build`, `clean`, `info`, `install`,
     `key`, `list`, `remove`, `repo`, `search`, `template`
-  - **utility**: `dialog`, `exec`, `help`, `print`, `revdep-rebuild`,
-    `set`/`get`/`eq`, `shell`, `sysconf`
+  - **utility**: `compress`, `dialog`, `exec`, `file`,
+    `help`, `kill`, `print`, `revdep-rebuild`, `set`/`get`/`eq`, `shell`,
+    `sysconf`, `yamlget`
+
+- **src/compat**: ymp1 source-compatibility bridge and builders backing the
+  legacy `<ymp/ymp.h>` API.
 
 - **src/utils**: Reusable helpers for archives, hashing, fetching, files,
   strings, YAML, GPG, Debian packages, sandboxing, jobs, processes and
@@ -40,14 +46,18 @@ an ympsh script passed as its first argument.
   (aarch64, arm, i686, x86_64).
 
 - **include**: Public headers installed with `libymp` (`core`, `data`,
-  `utils`) and the Vala binding `ymp.vapi`.
+  `utils`), legacy ymp1-compatible headers under `ymp/`, and the Vala
+  binding `ymp.vapi`.
 
-- **plugin**: Dynamically loaded operations: `brainfuck`, `debian`,
-  `extract`, `fetch`, `hello`, `httpd` and `sandbox`.
+- **plugin**: Dynamically loaded operations: `brainfuck`, `code-runner`,
+  `debian`, `extract`, `fetch`, `hello`, `httpd` and `sandbox`.
 
 - **data**: Runtime resources embedded into the binaries or installed with
-  the package, including `ympbuild-header.sh`, `debian-names.yaml`, the
-  bash completion file, MIME/desktop files and `ymp.pc.in`.
+  the package, including `ympbuild-header.sh`, the ymp1
+  `ymp1-ympbuild-header.sh` and `ymp1-pkgbuild-header.sh` header resources,
+  `debian-names.yaml`, compatibility helpers (`ympstrap`, `gcc-ymp`,
+  `g++-ymp`, `git-ymp`), the bash completion file, MIME/desktop files and
+  `ymp.pc.in`.
 
 - **po**: gettext translation sources (`ymp.pot` and `tr.po`).
 
@@ -60,7 +70,9 @@ an ympsh script passed as its first argument.
 - **YMP CLI (`ymp-cli`)**: Parses command-line arguments, applies generic
   `--variable=value` options and dispatches an operation or runs a script.
 - **libymp**: Shared library exposing `Ymp`, operations, variables, package
-  and utility APIs for C, C++ and Vala programs.
+  and utility APIs for C, C++ and Vala programs, plus source-level ymp1
+  compatibility wrappers (`ymp1_*`) for programs built against
+  `<ymp/ymp.h>`.
 - **Operation Manager**: Registers operations and aliases, checks minimum
   argument counts, sets the `OPERATION` variable and reports errors.
 - **Interpreter (ympsh)**: Executes ympsh scripts with variable expansion,
@@ -72,9 +84,10 @@ an ympsh script passed as its first argument.
 - **Storage**: Installed package data, repository indexes, caches, keys and
   quarantine state live under `${DESTDIR}${STORAGE}`. The default `STORAGE`
   is `/var/lib/ymp/`.
-- **Build directory**: Builds use `/tmp/ymp-build/` by default, with source
-  caches under `/tmp/ymp-build/cache/` and per-build directories named by
-  the MD5 of the `ympbuild` file.
+- **Build directory**: Builds use `BUILD_DIR` (`/tmp/ymp-build/` by
+  default), with source caches under `cache/` and per-build directories
+  named by the MD5 of the `ympbuild` file. The legacy ymp1 builder prefixes
+  `BUILD_DIR` with `DESTDIR` and keeps caches under `.cache/`.
 
 ## Documentation Map
 
