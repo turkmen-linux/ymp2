@@ -136,7 +136,6 @@ static void config_set_build(VariableManager *manager, const char *key, const ch
 
 static void config_set_ymp(VariableManager *manager, const char *key, const char *value) {
     if (strcmp(key, "use") == 0) {
-        // ymp1's "all" means enable all use flags, which is ymp2's default.
         if (strcmp(value, "all") != 0 && strlen(value) > 0) {
             variable_set_value(manager, "build:use", value);
         }
@@ -148,9 +147,6 @@ static void config_set_ymp(VariableManager *manager, const char *key, const char
     }
 }
 
-// ymp1 stored persistent settings in /etc/ymp.yaml. Load the compatible
-// subset into ymp2 runtime variables; command-line options are parsed later
-// and override these values.
 static void load_config_file(VariableManager *manager) {
     const char *config_path = "/etc/ymp.yaml";
     const char *destdir = variable_get_value(manager, "DESTDIR");

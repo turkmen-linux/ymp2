@@ -465,10 +465,14 @@ The meson install also provides ymp1-compatible command names and helper
 scripts:
 
 - `ymp` and `ympsh` symlinks to `ymp-cli`.
-- `ympstrap TARGET [PACKAGES...]` — root bootstrap wrapper. It resolves
-  `TARGET`, selects `ymp`, `ymp-cli` or `/usr/bin/ymp`, and runs
-  `bootstrap --mirror="$REPO" --destdir="$TARGET" --no-emerge ymp "$@"`.
-  `REPO` defaults to the Turkman binary repository raw mirror.
+- `ympstrap TARGET [PACKAGES...]` — root bootstrap script. It resolves
+  `TARGET`, downloads the repository index/signature and base packages
+  plus the ymp runtime dependencies using `wget`, `gpg`, `unzip` and
+  `tar`, runs the sysconf hooks, mounts `/proc`, `/dev` and `/sys` inside
+  `TARGET`, then runs `ymp repo --update`, `ymp it` for the base
+  packages, dependencies and requested `PACKAGES`, and `ymp clean` in the
+  target before unmounting. `REPO` defaults to the Turkman binary
+  repository raw mirror.
 - `gcc-ymp` and `g++-ymp` — compiler wrappers using the installed
   `start-$(uname -m).o` and `-nostdlib -lc -fno-plt`; `-c`, `-static` and
   `-nostdlib` invocations pass straight through to the real compiler.

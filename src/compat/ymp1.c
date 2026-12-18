@@ -1,4 +1,3 @@
-/* Export legacy source-compatibility symbols from libymp. */
 #pragma GCC visibility push(default)
 
 #include <config.h>
@@ -26,6 +25,39 @@
 #include "ymp1_bridge.h"
 
 #undef fork
+
+static const char legacy_pkgbuild_header[] =
+    "#!/bin/bash\n"
+    "set -e\n"
+    "source @PKGBUILD@\n"
+    "name=\"$pkgname\"\n"
+    "version=\"$pkgver\"\n"
+    "release=\"$pkgrel\"\n"
+    "description=\"$pkgdesc\"\n"
+    "group=(archlinux unsafe)\n"
+    "source+=(PKGBUILD)\n"
+    "sha256sums+=(\"SKIP\")\n"
+    "pkgdir=\"$installdir\"\n"
+    "srcdir=\"$HOME\"\n"
+    "\n"
+    "function msg(){\n"
+    "    echo \"$@\"\n"
+    "}\n"
+    "readonly -f msg\n"
+    "\n"
+    "function msg2(){\n"
+    "    echo \"$@\"\n"
+    "}\n"
+    "readonly -f msg2\n"
+    "\n"
+    "arch-meson(){\n"
+    "	command meson setup \\\n"
+    "	  --prefix        /usr \\\n"
+    "	  --wrap-mode     nodownload \\\n"
+    "	  \"$@\"\n"
+    "}\n"
+    "readonly -f arch-meson\n"
+    "\n";
 
 static char *legacy_config_path = NULL;
 
@@ -323,7 +355,6 @@ static void ymp1_builder_finalize(builder *o) {
     free(o->output_package_name);
 }
 
-/* Legacy array implementation */
 static bool ymp1_array_reserve(array *arr, size_t need) {
     if (!arr) {
         return false;
@@ -1553,7 +1584,6 @@ gboolean ymp1_verify_elf(const gchar *path) {
     return ymp1b_verify_elf(path) ? TRUE : FALSE;
 }
 
-/* Legacy process queue */
 typedef struct {
     int kind; /* 0 = operation, 1 = script */
     char *op;
@@ -1826,7 +1856,6 @@ gchar *ymp1_get_ld_path(const gchar *dep) {
 }
 
 
-/* Legacy yamlfile */
 static const char *legacy_yaml_data(yamlfile *self, const gchar *fdata) {
     if (fdata) {
         return fdata;
@@ -1916,7 +1945,6 @@ gchar *ymp1_yamlfile_get_area(yamlfile *self, const gchar *data,
     return ret ? ret : xstrdup("");
 }
 
-/* Legacy archive wrapper */
 static const char *legacy_archive_form(int format) {
     switch (format) {
     case 1:
@@ -2103,7 +2131,6 @@ void ymp1_archive_write(archive *data, const char *outname,
     free(files);
 }
 
-/* Legacy jobs */
 jobs *ymp1_jobs_new(void) {
     jobs *j = calloc(1, sizeof(jobs));
     if (!j) {
@@ -2169,7 +2196,6 @@ void ymp1_jobs_run(jobs *j) {
 }
 
 
-/* Legacy package wrapper */
 static char *legacy_normalize_metadata(const char *input, bool *found_area,
                                        bool *is_source) {
     if (found_area) {
@@ -2847,7 +2873,6 @@ gchar *ymp1_create_index_data(const gchar *fpath) {
 }
 
 
-/* Legacy ympbuild, builder and code runner wrappers */
 static char *legacy_ympbuild_context(ympbuild *self) {
     if (!self) {
         return NULL;
@@ -3416,10 +3441,8 @@ gint ymp1_builder_build_single(builder *self, const gchar *path) {
     char *pkgbuild = legacy_builder_join(srcpath, "PKGBUILD");
     if (ympfile && !ymp1_isfile(ympfile) && pkgbuild &&
         ymp1_isfile(pkgbuild)) {
-        char *header = ymp1b_read_resource(":/ymp1-pkgbuild-header.sh");
-        char *with_path = header
-                              ? ymp1b_replace(header, "@PKGBUILD@", pkgbuild)
-                              : NULL;
+        char *with_path =
+            ymp1b_replace(legacy_pkgbuild_header, "@PKGBUILD@", pkgbuild);
         char *md5 = ymp1_calculate_md5sum(pkgbuild);
         char *content = with_path
                             ? build_string("%s\n# Uses PKGBUILD:%s", with_path,
@@ -3431,7 +3454,6 @@ gint ymp1_builder_build_single(builder *self, const gchar *path) {
         free(content);
         free(md5);
         free(with_path);
-        free(header);
     }
     if (!ympfile || !ymp1_isfile(ympfile)) {
         free(ympfile);

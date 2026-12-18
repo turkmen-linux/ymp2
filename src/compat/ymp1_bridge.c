@@ -394,7 +394,6 @@ void ymp1b_log(int type, const char *message) {
     print_fn(NULL, NULL, 0, type, "%s", message ? message : "");
 }
 
-/* ymp1 YAML parser compatibility semantics. */
 static void legacy_yaml_free_list(char **list, size_t count) {
     if (!list) {
         return;

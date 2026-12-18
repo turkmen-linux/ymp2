@@ -53,11 +53,9 @@ interactive shell.
   `debian`, `extract`, `fetch`, `hello`, `httpd` and `sandbox`.
 
 - **data**: Runtime resources embedded into the binaries or installed with
-  the package, including `ympbuild-header.sh`, the ymp1
-  `ymp1-ympbuild-header.sh` and `ymp1-pkgbuild-header.sh` header resources,
-  `debian-names.yaml`, compatibility helpers (`ympstrap`, `gcc-ymp`,
-  `g++-ymp`, `git-ymp`), the bash completion file, MIME/desktop files and
-  `ymp.pc.in`.
+  the package, including `ympbuild-header.sh`, `debian-names.yaml`,
+  compatibility helpers (`ympstrap`, `gcc-ymp`, `g++-ymp`, `git-ymp`),
+  the bash completion file, MIME/desktop files and `ymp.pc.in`.
 
 - **po**: gettext translation sources (`ymp.pot` and `tr.po`).
 

@@ -280,8 +280,8 @@ semantics. It can be used by existing ymp1 C code compiled against
 `<ymp/ymp.h>`; see [libymp.md](libymp.md) for the header and symbol setup.
 
 Legacy builds evaluate the ympbuild file under Bash together with the
-ymp1-style header resource (`data/ymp1-ympbuild-header.sh`) and source the
-package `ympbuild`. Notable differences from the native ymp2 builder:
+ymp1-style compatibility header and source the package `ympbuild`.
+Notable differences from the native ymp2 builder:
 
 - The build directory is the normalized join of `DESTDIR` and `BUILD_DIR`
   (`ymp1_get_build_dir()`), with per-package build directories named by the
@@ -323,7 +323,7 @@ package `ympbuild`. Notable differences from the native ymp2 builder:
   operation.
 - Inputs may be a package directory, a `.ymp` archive, a local source
   archive, an HTTP(S) URL, or a git URL. If no `ympbuild` exists but a
-  `PKGBUILD` is present, a ymp1-compatible wrapper is generated
-  (`data/ymp1-pkgbuild-header.sh`) that maps PKGBUILD fields
-  (`pkgname`, `pkgver`, `pkgrel`, `pkgdesc`, and the `archlinux`/`unsafe`
-  groups) and provides `pkgdir`, `srcdir`, `msg`, `msg2` and `arch-meson`.
+  `PKGBUILD` is present, a ymp1-compatible wrapper is generated that maps
+  PKGBUILD fields (`pkgname`, `pkgver`, `pkgrel`, `pkgdesc`, and the
+  `archlinux`/`unsafe` groups) and provides `pkgdir`, `srcdir`, `msg`,
+  `msg2` and `arch-meson`.
