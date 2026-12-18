@@ -333,15 +333,8 @@ visible Repository **resolve_begin() {
 
 // Function to clean up resources after dependency resolution
 visible void resolve_end(Repository **frepos) {
-    // Unreference and free each repository
-    if (frepos) {
-        for (size_t i = 0; frepos[i]; i++) {
-            repository_unref(frepos[i]);
-        }
-        free(frepos);  // Free the repository pointer array
-        repos = NULL;
-    }
     // Free packages not owned by any repository (created by resolve_reverse_dependency_fn)
+    // before freeing repositories, whose packages are referenced by resolved[].
     if (resolved) {
         for (size_t i = 0; i < resolved_count; i++) {
             if (resolved[i] && resolved[i]->repo == NULL) {
@@ -352,6 +345,14 @@ visible void resolve_end(Repository **frepos) {
         resolved = NULL;
     }
     resolved_count = 0;
+    // Unreference and free each repository
+    if (frepos) {
+        for (size_t i = 0; frepos[i]; i++) {
+            repository_unref(frepos[i]);
+        }
+        free(frepos);  // Free the repository pointer array
+        repos = NULL;
+    }
     array_unref(cache);  // Unreference the cache array
     cache = NULL;
 }

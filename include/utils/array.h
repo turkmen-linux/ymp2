@@ -134,7 +134,9 @@ char *array_get_string(array *arr);
  * printf("Array has %zu elements\n", n);
  * @endcode
  */
-size_t array_length(const array *arr);
+static inline size_t array_length(const array *arr) {
+    return arr ? arr->size : 0;
+}
 
 /**
  * @brief Reverse the order of elements in the dynamic array.

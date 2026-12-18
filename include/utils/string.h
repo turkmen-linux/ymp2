@@ -10,6 +10,7 @@
 #ifndef _string_h
 #define _string_h
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -37,7 +38,11 @@ char* readfile(const char *path);
  * @param B The second string to compare.
  * @return true if the strings are equal, false otherwise.
  */
-#define iseq(A, B) (strlen(A) == strlen(B) && (strcmp(A, B) == 0))
+static inline bool iseq(const char *a, const char *b) {
+    size_t alen = strlen(a);
+    size_t blen = strlen(b);
+    return alen == blen && memcmp(a, b, alen) == 0;
+}
 
 /**
  * @brief Counts the number of tab characters in a given data string.
@@ -104,8 +109,12 @@ char* url_encode(const char *input);
  * @param f The suffix to check for.
  * @return 1 if data ends with f, 0 otherwise.
  */
-#define endswith(data, f) \
-    ((strlen(f) <= strlen(data)) && (strncmp(data + strlen(data) - strlen(f), f, strlen(f)) == 0))
+static inline bool endswith(const char *data, const char *suffix) {
+    size_t data_len = strlen(data);
+    size_t suffix_len = strlen(suffix);
+    return suffix_len <= data_len &&
+           memcmp(data + data_len - suffix_len, suffix, suffix_len) == 0;
+}
 
 /**
  * @brief Checks if a string starts with a specified prefix.
@@ -114,8 +123,11 @@ char* url_encode(const char *input);
  * @param f The prefix to check for.
  * @return 1 if data starts with f, 0 otherwise.
  */
-#define startswith(data, f) \
-    ((strlen(f) <= strlen(data)) && (strncmp(data, f, strlen(f)) == 0))
+static inline bool startswith(const char *data, const char *prefix) {
+    size_t prefix_len = strlen(prefix);
+    return prefix_len <= strlen(data) &&
+           memcmp(data, prefix, prefix_len) == 0;
+}
 
 /**
  * @brief Builds a formatted string using variable arguments.
@@ -135,16 +147,18 @@ char* build_string(char* format, ...);
 // Macros
 
 /** @cond */
-#define isalnum_c(A) \
-    (((A) >= 'A' && (A) <= 'Z') || \
-     ((A) >= 'a' && (A) <= 'z') || \
-     ((A) >= '0' && (A) <= '9') || \
-     (A) == '-' || (A) == '_' || (A) == '.' || (A) == '~')
+static inline bool isalnum_c(int c) {
+    return (c >= 'A' && c <= 'Z') ||
+           (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9') ||
+           c == '-' || c == '_' || c == '.' || c == '~';
+}
 
-#define isHexDigit(A) \
-    (((A) >= '0' && (A) <= '9') || \
-     ((A) >= 'A' && (A) <= 'F') || \
-     ((A) >= 'a' && (A) <= 'f'))
+static inline bool isHexDigit(int c) {
+    return (c >= '0' && c <= '9') ||
+           (c >= 'A' && c <= 'F') ||
+           (c >= 'a' && c <= 'f');
+}
 
 /** @endcond */
 

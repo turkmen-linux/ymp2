@@ -19,40 +19,8 @@
 #include <sys/wait.h>
 #include <utils/array.h>
 #include <utils/error.h>
+#include <utils/file.h>
 #include <utils/string.h>
-
-visible uint64_t filesize(const char *path) {
-    struct stat st;
-    if (stat(path, &st) == 0) {
-        debug("file size: %s %lld\n", path, st.st_size);
-        return st.st_size;
-    }
-    return 0;  // Return 0 if the file does not exist or an error occurs
-}
-
-visible bool isfile(const char *filename) {
-    debug("check is file: %s\n", filename);
-    if (filename == NULL) {
-        return false;
-    }
-    struct stat st;
-    return (stat(filename, &st) == 0) && S_ISREG(st.st_mode);
-}
-
-visible bool issymlink(const char *filename) {
-    debug("check is symlink: %s\n", filename);
-    if (filename == NULL) {
-        return false;
-    }
-    struct stat st;
-    return (lstat(filename, &st) == 0) && S_ISLNK(st.st_mode);
-}
-
-visible bool isexists(const char *path) {
-    debug("check is exists: %s\n", path);
-    struct stat path_stat;
-    return (stat(path, &path_stat) == 0);
-}
 
 visible bool isdir(const char *path) {
     debug("check is directory: %s\n", path);

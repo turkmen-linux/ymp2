@@ -13,7 +13,7 @@ static int array_compare_strings(const void *a, const void *b) {
     return strcmp(sa, sb);
 }
 
-static bool array_reserve(array *arr, size_t needed) {
+static inline bool array_reserve(array *arr, size_t needed) {
     if (needed <= arr->capacity) {
         return true;
     }
@@ -307,13 +307,6 @@ visible char **array_get(array *arr, size_t *len) {
     ret[ret_index] = NULL;
     pthread_mutex_unlock(&arr->lock);
     return ret;
-}
-
-visible size_t array_length(const array *arr) {
-    if (!arr) {
-        return 0;
-    }
-    return arr->size;
 }
 
 visible void array_reverse(array *arr) {

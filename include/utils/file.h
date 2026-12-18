@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 /**
@@ -19,7 +20,13 @@
  * @param path The path to the file.
  * @return The size of the file in bytes, or 0 if the file does not exist or an error occurs.
  */
-uint64_t filesize(const char* path);
+static inline uint64_t filesize(const char *path) {
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        return (uint64_t) st.st_size;
+    }
+    return 0;
+}
 
 /**
  * @brief Check if a given filename is a file.
@@ -33,7 +40,13 @@ uint64_t filesize(const char* path);
  * }
  * @endcode
  */
-bool isfile(const char *filename);
+static inline bool isfile(const char *filename) {
+    if (filename == NULL) {
+        return false;
+    }
+    struct stat st;
+    return (stat(filename, &st) == 0) && S_ISREG(st.st_mode);
+}
 
 /**
  * @brief Checks if a file or directory exists at the specified path.
@@ -55,7 +68,10 @@ bool isfile(const char *filename);
  * }
  * @endcode
  */
-bool isexists(const char* path);
+static inline bool isexists(const char *path) {
+    struct stat path_stat;
+    return (stat(path, &path_stat) == 0);
+}
 
 
 /**
@@ -64,7 +80,13 @@ bool isexists(const char* path);
  * @param filename The name of the file to check.
  * @return true if the file is a symbolic link, false otherwise.
  */
-bool issymlink(const char *filename);
+static inline bool issymlink(const char *filename) {
+    if (filename == NULL) {
+        return false;
+    }
+    struct stat st;
+    return (lstat(filename, &st) == 0) && S_ISLNK(st.st_mode);
+}
 
 /**
  * @brief Check if a given path is a directory.

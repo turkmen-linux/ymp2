@@ -51,7 +51,7 @@ static char *exec_capture(const char *cmd) {
     return strdup(buf);
 }
 
-static bool is_var_char(char c) {
+static inline bool is_var_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
            (c >= '0' && c <= '9') || c == '_';
 }
@@ -170,7 +170,7 @@ static char *expand_vars(const char *input) {
     return out;
 }
 
-static void tok_append(char *tok, size_t size, size_t *pos, char c) {
+static inline void tok_append(char *tok, size_t size, size_t *pos, char c) {
     if (*pos + 1 < size) {
         tok[(*pos)++] = c;
     }
@@ -475,7 +475,7 @@ static char **parse_line(const char *line) {
     return parse_args(ret, true);
 }
 
-static bool is_cond_op(const char *s) {
+static inline bool is_cond_op(const char *s) {
     return s && (iseq(s, "and") || iseq(s, "or") || iseq(s, "not"));
 }
 
