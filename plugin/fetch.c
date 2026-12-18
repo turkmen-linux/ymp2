@@ -86,10 +86,11 @@ static int fetch_fn(void **args) {
     }
 
     jobs_run(j);
+    int status = j->failed ? 1 : 0;
     jobs_unref(j);
 
     gui_end();
-    return 0;
+    return status;
 }
 
 visible void plugin_init(Ymp *ymp) {

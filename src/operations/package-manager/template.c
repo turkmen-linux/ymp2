@@ -78,9 +78,9 @@ static int template_main(char **args) {
     char *email = str_or_def("email", email_d);
     char *maintainer = str_or_def("maintainer", maint_d);
     char *license = str_or_def("license", "GPLv3");
-    char *source = str_or_def("source", " ");
-    char *depends = str_or_def("depends", " ");
-    char *makedepends = str_or_def("makedepends", " ");
+    char *source = str_or_def("source", "");
+    char *depends = str_or_def("depends", "");
+    char *makedepends = str_or_def("makedepends", "");
     free(email_d);
     free(maint_d);
 
@@ -95,14 +95,20 @@ static int template_main(char **args) {
     array_add_free(out, build_string("email='%s'\n", email));
     array_add_free(out, build_string("maintainer='%s'\n", maintainer));
     array_add_free(out, build_string("license=('%s')\n", license));
-    array_add_free(out, build_string("source=('%s')\n", source));
+    if (strlen(source) > 0) {
+        array_add_free(out, build_string("source=('%s')\n", source));
+    } else {
+        array_add(out, "source=()\n");
+    }
     array_add_free(out, build_string("depends=(%s)\n", depends));
     array_add_free(out, build_string("makedepends=(%s)\n", makedepends));
     array_add(out, "sha256sums=()\n"
                    "group=()\n"
                    "uses=()\n");
     array_add_free(out, build_string("arch=('%s')\n\n", ARCH));
-    array_add_free(out, build_string("cd $name-$version\n\n", ""));
+    if (strlen(source) > 0) {
+        array_add(out, "cd $name-$version\n\n");
+    }
     const char *buildtype = get_value("build-type");
     if (!buildtype || strlen(buildtype) == 0 || iseq(buildtype, "autotool")) {
         array_add(out, "setup () {\n"

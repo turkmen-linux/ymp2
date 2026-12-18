@@ -1,6 +1,7 @@
 #include <config.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <core/logger.h>
 #include <core/variable.h>
@@ -20,6 +21,7 @@ static size_t resolved_total = 0;
 static Repository **repos;
 static array *cache;
 size_t depth = 0;  // Variable to track the depth of dependency resolution
+static bool resolve_failed = false;
 
 visible char **get_group_packages(const char *name) {
     info(_("Resolving group: %s (depth: %d)\n"), name, depth);
@@ -37,7 +39,9 @@ visible char **get_group_packages(const char *name) {
                     array_add(res, repos[i]->packages[j]->name);
                 }
             } else {
-                for (size_t g = 0; repos[i]->packages[j]->groups[g]; g++) {
+                for (size_t g = 0;
+                     repos[i]->packages[j]->groups && repos[i]->packages[j]->groups[g];
+                     g++) {
                     const char *grp = repos[i]->packages[j]->groups[g];
                     size_t l1 = strlen(name) - 1;
                     size_t l2 = strlen(grp);
@@ -64,6 +68,8 @@ visible char **get_group_packages(const char *name) {
     return ret;
 }
 
+static bool package_is_upgrade(Package *candidate, Package *installed);
+
 // Recursive function to resolve dependencies for a given package name
 static void resolve_dependency_fn(char *name, bool emerge) {
     // If the package is already in the cache, return to avoid reprocessing
@@ -89,19 +95,24 @@ static void resolve_dependency_fn(char *name, bool emerge) {
         return;
     }
 
-    // Iterate through the repositories to find the package
-    bool found = false;
+    // Iterate through the repositories to find the best matching package
+    Package *best = NULL;
     for (size_t i = 0; repos[i]; i++) {
         Package *p = repository_get(repos[i], name, emerge);  // Get the package from the repository
         if (!p) {
             continue;  // If the package is not found, continue to the next repository
         }
-        found = true;
-
+        if (!best || package_is_upgrade(p, best)) {
+            best = p;
+        }
+    }
+    if (best) {
         depth++;  // Increase the depth for the current package
         // Recursively resolve dependencies for each dependency of the package
-        for (size_t j = 0; p->dependencies && p->dependencies[j]; j++) {
-            resolve_dependency_fn(p->dependencies[j], emerge);
+        if (!get_bool("ignore-dependency")) {
+            for (size_t j = 0; best->dependencies && best->dependencies[j]; j++) {
+                resolve_dependency_fn(best->dependencies[j], emerge);
+            }
         }
         depth--;  // Decrease the depth after processing all dependencies
 
@@ -117,10 +128,10 @@ static void resolve_dependency_fn(char *name, bool emerge) {
             }
         }
         // Add the resolved package to the list of resolved packages
-        resolved[resolved_count] = p;
+        resolved[resolved_count] = best;
         resolved_count++;
-    }
-    if (!found) {
+    } else {
+        resolve_failed = true;
         char *msg = build_string(_("Package is not satisfied from repository: %s\n"), name);
         error_add(msg);
         free(msg);
@@ -178,7 +189,7 @@ static void resolve_reverse_dependency_fn(char *name) {
             free(packages[i]);
             continue;
         }
-        for (size_t j = 0; pi->dependencies[j]; j++) {
+        for (size_t j = 0; pi->dependencies && pi->dependencies[j]; j++) {
             if (iseq(name, pi->dependencies[j])) {
                 resolve_reverse_dependency_fn(packages[i]);
             }
@@ -194,35 +205,59 @@ static void resolve_reverse_dependency_fn(char *name) {
     info(_("Resolved: %s (depth: %d)\n"), name, depth);
 }
 
+static bool package_is_upgrade(Package *candidate, Package *installed) {
+    if (!candidate || !installed) {
+        return false;
+    }
+    int cmp = package_version_compare(candidate->version, installed->version);
+    if (cmp != 0) {
+        return cmp > 0;
+    }
+    return candidate->release > installed->release;
+}
+
 visible char **resolve_upgrade(Repository **repos) {
     // load installed package object
     bool emerge = !get_bool("no-emerge");
     char *metadata_dir = build_string("%s/%s/metadata", get_value("DESTDIR"), STORAGE);
     char **packages = listdir(metadata_dir);
     array *need_upgrade = array_new();
-    for (size_t i = 0; repos[i]; i++) {
-        for (size_t j = 0; packages[j]; j++) {
-            if (array_has(need_upgrade, packages[j])) {
-                continue;
+    for (size_t j = 0; packages && packages[j]; j++) {
+        if (!endswith(packages[j], ".yaml")) {
+            continue;
+        }
+        size_t name_len = strlen(packages[j]) - 5;
+        char *name = calloc(name_len + 1, sizeof(char));
+        if (!name) {
+            continue;
+        }
+        memcpy(name, packages[j], name_len);
+        Package *installed = package_new();
+        if (!installed || !package_load_from_installed(installed, name)) {
+            if (installed) {
+                package_unref(installed);
             }
-            // remove suffix
-            for (size_t k = 0; packages[j][k]; k++) {
-                if (packages[j][k] == '.') {
-                    packages[j][k] = '\0';
-                    break;
-                }
-            }
-            Package *p = repository_get(repos[i], packages[j], emerge);  // Get the package from the repository
+            free(name);
+            continue;
+        }
+        Package *candidate = NULL;
+        for (size_t i = 0; repos && repos[i]; i++) {
+            Package *p = repository_get(repos[i], name, emerge);
             if (!p) {
                 continue;
             }
-            if (!package_is_installed(p)) {  // check upgrade
-                info(_("%s needs upgrade\n"), packages[j]);
-                array_add(need_upgrade, p->name);
+            if (!candidate || package_is_upgrade(p, candidate)) {
+                candidate = p;
             }
         }
+        if (candidate && package_is_upgrade(candidate, installed)) {
+            info(_("%s needs upgrade\n"), name);
+            array_add(need_upgrade, candidate->name);
+        }
+        package_unref(installed);
+        free(name);
     }
-    for (size_t j = 0; packages[j]; j++) {
+    for (size_t j = 0; packages && packages[j]; j++) {
         free(packages[j]);
     }
     free(packages);
@@ -268,7 +303,7 @@ visible Repository **resolve_begin() {
         return NULL;
     }
     // Allocate memory for the repository pointers
-    repos = calloc(j, sizeof(Repository *));
+    repos = calloc(j + 1, sizeof(Repository *));
     i = 0;
     j = 0;
     // Load each repository from the index
@@ -344,10 +379,14 @@ visible Package **resolve_dependency(char *name) {
         array_unref(cache);
     }
     cache = array_new();  // Create a new array for caching resolved packages
+    resolve_failed = false;
 
     resolve_dependency_fn(name, !get_bool("no-emerge"));  // Resolve dependencies recursively
     resolved[resolved_count] = NULL;                      // NULL terminate the resolved list
     info(_("Dependencies resolved in %d µs\n"), get_epoch() - begin_time);
+    if (resolve_failed) {
+        return NULL;
+    }
     return resolved;  // Return the array of resolved dependencies
 }
 

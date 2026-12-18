@@ -7,6 +7,7 @@
 #include <core/ymp.h>
 #include <data/dependency.h>
 #include <data/repository.h>
+#include <utils/array.h>
 #include <utils/color.h>
 #include <utils/file.h>
 #include <utils/string.h>
@@ -18,6 +19,7 @@ static void list_available() {
     if (repos == NULL) {
         return;
     }
+    array *seen = array_new();
     while (repos[i]) {
         for (size_t j = 0; j < repos[i]->package_count; j++) {
             const char *name = repos[i]->packages[j]->name;
@@ -25,6 +27,13 @@ static void list_available() {
             if (name == NULL || desc == NULL) {
                 free(desc);
                 continue;
+            }
+            if (seen && array_has(seen, name)) {
+                free(desc);
+                continue;
+            }
+            if (seen) {
+                array_add(seen, name);
             }
             char *meta = build_string("%s/%s/metadata/%s.yaml", get_value("DESTDIR"), STORAGE, name);
             if (isfile(meta)) {
@@ -39,6 +48,7 @@ static void list_available() {
         }
         i++;
     }
+    array_unref(seen);
     resolve_end(repos);
 }
 

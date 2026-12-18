@@ -16,9 +16,7 @@ static void dump_info(Package *pi) {
         color_print(BOLD, COLOR_CYAN, "package:\n");
     }
     char *desc = yaml_get_value(pi->metadata, "description");
-    if (desc == NULL) {
-        return;
-    }
+    const char *desc_text = desc ? desc : "";
     color_print(BOLD, COLOR_YELLOW, "  name: ");
     color_print(NORMAL, COLOR_DEFAULT, "%s\n", pi->name);
     color_print(BOLD, COLOR_YELLOW, "  version: ");
@@ -26,7 +24,7 @@ static void dump_info(Package *pi) {
     color_print(BOLD, COLOR_YELLOW, "  release: ");
     color_print(NORMAL, COLOR_DEFAULT, "%d\n", pi->release);
     color_print(BOLD, COLOR_YELLOW, "  description: ");
-    color_print(NORMAL, COLOR_DEFAULT, "%s\n", desc);
+    color_print(NORMAL, COLOR_DEFAULT, "%s\n", desc_text);
     free(desc);
     color_print(BOLD, COLOR_YELLOW, "  installed: ");
     if (package_is_installed(pi)) {
@@ -35,11 +33,11 @@ static void dump_info(Package *pi) {
         color_print(BOLD, COLOR_RED, "false\n");
     }
     color_print(BOLD, COLOR_YELLOW, "  dependencies:\n");
-    for (size_t i = 0; pi->dependencies[i]; i++) {
+    for (size_t i = 0; pi->dependencies && pi->dependencies[i]; i++) {
         color_print(NORMAL, COLOR_CYAN, "    - %s\n", pi->dependencies[i]);
     }
     color_print(BOLD, COLOR_YELLOW, "  groups:\n");
-    for (size_t i = 0; pi->groups[i]; i++) {
+    for (size_t i = 0; pi->groups && pi->groups[i]; i++) {
         color_print(NORMAL, COLOR_MAGENTA, "    - %s\n", pi->groups[i]);
     }
     color_print(NORMAL, COLOR_DEFAULT, "\n");
@@ -74,7 +72,9 @@ static int info_main(char **args) {
     }
     for (size_t i = 0; args[i]; i++) {
         for (size_t j = 0; repos[j]; j++) {
-            is_found[i] = print_info(repos[j], args[i]);
+            if (print_info(repos[j], args[i])) {
+                is_found[i] = true;
+            }
         }
     }
     // Cleanup memory

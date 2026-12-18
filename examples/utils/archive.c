@@ -44,10 +44,8 @@ int main() {
         return EXIT_FAILURE;
     }
 
-    // Load the archive from the specified path
-    archive_load(myArchive, "my_archive.zip");
-
-    // Set the type and filter for the archive (e.g., creating a zip archive with no filter)
+    // Set the output path and type for the new archive
+    archive_set_path(myArchive, "my_archive.zip");
     archive_set_type(myArchive, "zip", "none");
 
     // Add files to the archive

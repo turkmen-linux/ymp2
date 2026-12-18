@@ -8,4 +8,6 @@
 #define PLUGINDIR "@PLUGINDIR@"
 #define ARCH "@ARCH@"
 #define DEBARCH "@DEBARCH@"
+#define BUILD_TARGET "@BUILD_TARGET@"
+#define DISTRO "@DISTRO@"
 #endif

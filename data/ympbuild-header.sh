@@ -17,6 +17,7 @@ export V=1
 export CFLAGS="-s -DTURKMEN -L@DISTRODIR@ @CFLAGS@"
 export CXXFLAGS="-s -DTURKMEN -L@DISTRODIR@ @CXXFLAGS@"
 export CC="@CC@"
+export CXX="@CXX@"
 export LDFLAGS="@LDFLAGS@"
 
 export ARCH="@ARCH@"
@@ -64,43 +65,38 @@ function buildtype (){
 readonly -f buildtype
 
 function use(){
-    if ! echo ${uses[@]} ${uses_extra[@]} ${arch[@]} all extra | grep "$1" >/dev/null; then
-        echo "Use flag \"$1\" is unknown!"
-        return 1
-    fi
-    if [[ "${use_all}" == "31" ]] ; then
-        if echo ${uses[@]} | grep "$1" >/dev/null; then
-            return 0
-        fi
-    fi
-    if [[ "${use_extra}" == "31" ]] ; then
-        if echo ${uses_extra[@]} | grep "$1" >/dev/null; then
-            return 0
-        fi
-    fi
-    for use in ${uses[@]} ${uses_extra[@]}; do
-        if [[ "${use}" == "$1" ]] ; then
-            flag="use_$1"
-            [[ "${!flag}" == "31" ]]
-            return $?
+    local flag_name="$1"
+    local item
+    local known=0
+    for item in "${uses[@]}" "${uses_extra[@]}" "${arch[@]}" all extra; do
+        if [[ "${item}" == "${flag_name}" ]]; then
+            known=1
+            break
         fi
     done
+    if [[ ${known} -eq 0 ]]; then
+        echo "Use flag \"${flag_name}\" is unknown!"
+        return 1
+    fi
+    local flag_var="use_${flag_name}"
+    [[ "${!flag_var}" == "31" ]]
 }
 readonly -f use
 
 function use_opt(){
     if use "$1" ; then
-        echo $2
+        echo "$2"
     else
-        echo $3
+        echo "$3"
     fi
 }
 readonly -f use_opt
 alias use_arg=use_opt
 
 function eapply(){
-    for aa in $* ; do
-        patch -Np1 "$aa"
+    local patch_file
+    for patch_file in "$@" ; do
+        patch -Np1 -i "${patch_file}"
     done
 }
 readonly -f eapply

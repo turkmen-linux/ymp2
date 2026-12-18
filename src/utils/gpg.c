@@ -23,10 +23,16 @@ visible bool gpg_sign_file(const char *path) {
     if (!isfile(path)) {
         return false;
     }
+    char *sig = build_string("%s.gpg", path);
+    if (!sig) {
+        return false;
+    }
     char *gpg = which("gpg");
-    char *args[] = { gpg, "--batch", "--yes", "--sign", "-r", gpg_repicent, (char *) path, NULL };
+    char *args[] = { gpg, "--batch", "--yes", "--detach-sign", "--output", sig,
+                     "-r", gpg_repicent, (char *) path, NULL };
     bool status = (0 == run_args(args));
     free(gpg);
+    free(sig);
     return status;
 }
 
@@ -96,7 +102,7 @@ visible bool verify_file(const char *path, const char *keyring) {
     snprintf(sig, sizeof(sig), "%s.gpg", path);
 
     char *gpg = which("gpg");
-    char *args[] = { gpg, "--homedir", gpgdir, "--trust-model", "always", "--no-default-keyring", "--keyring", (char *) keyring, "--quiet", "--verify", sig, NULL };
+    char *args[] = { gpg, "--homedir", gpgdir, "--trust-model", "always", "--no-default-keyring", "--keyring", (char *) keyring, "--quiet", "--verify", sig, (char *) path, NULL };
     bool status = (0 == run_args(args));
     free(gpg);
     return status;

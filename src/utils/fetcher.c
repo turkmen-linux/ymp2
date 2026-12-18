@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/ymp.h>
@@ -58,82 +59,110 @@ visible bool fetch_with_progress(const char *url, const char *path, FetchProgres
 
     CURL *curl = curl_easy_init();
     fetch->curl = curl;
-    if (fetch->curl) {
-        char *dir = strdup(path);
-        if (!dir) {
-            error_add(_("Failed to allocate download path.\n"));
-            curl_easy_cleanup(fetch->curl);
-            free(fetch);
-            return false;
-        }
-        char *parent = dirname(dir);
-        create_dir(parent);
-        free(dir);
+    if (!fetch->curl) {
+        error_add(_("Failed to initialize downloader.\n"));
+        free(fetch);
+        return false;
+    }
 
-        fetch->fp = fopen(path, "wb");
-        if (fetch->fp == NULL) {
-            perror("Failed to open file");
-            char *msg = build_string(_("Failed to open file for writing: %s\n"), path);
-            error_add(msg);
-            free(msg);
-            curl_easy_cleanup(fetch->curl);
-            free(fetch);
-            return false;
-        }
+    char *dir = strdup(path);
+    if (!dir) {
+        error_add(_("Failed to allocate download path.\n"));
+        curl_easy_cleanup(fetch->curl);
+        free(fetch);
+        return false;
+    }
+    char *parent = dirname(dir);
+    create_dir(parent);
+    free(dir);
 
-        struct curl_slist *chunk = NULL;
-        chunk = curl_slist_append(chunk, "Connection: keep-alive");
-        chunk = curl_slist_append(chunk, "DNT: 1");
-        chunk = curl_slist_append(chunk, "Sec-GPC: 1");
-        chunk = curl_slist_append(chunk, "Ymp: \"NE MUTLU TURKUM DIYENE\"");
-        curl_easy_setopt(fetch->curl, CURLOPT_HTTPHEADER, chunk);
-        char *useragent = build_string("Ymp fetcher/%s", VERSION);
-        if (useragent) {
-            curl_easy_setopt(fetch->curl, CURLOPT_USERAGENT, useragent);
-        }
-        curl_easy_setopt(fetch->curl, CURLOPT_URL, url);
-        curl_easy_setopt(fetch->curl, CURLOPT_WRITEFUNCTION, write_data);
-        curl_easy_setopt(fetch->curl, CURLOPT_WRITEDATA, fetch);
-        curl_easy_setopt(fetch->curl, CURLOPT_FOLLOWLOCATION, 1L);
+    /* Download into a temporary file in the target directory and atomically
+       replace the target only after a successful transfer. */
+    char *tmp_path = build_string("%s.tmp.%p", path, (void *) fetch);
+    if (!tmp_path) {
+        error_add(_("Failed to allocate download path.\n"));
+        curl_easy_cleanup(fetch->curl);
+        free(fetch);
+        return false;
+    }
 
-        if (cb) {
-            curl_easy_setopt(fetch->curl, CURLOPT_XFERINFOFUNCTION, progress_callback);
-            curl_easy_setopt(fetch->curl, CURLOPT_XFERINFODATA, fetch);
-            curl_easy_setopt(fetch->curl, CURLOPT_NOPROGRESS, 0L);
-        }
+    fetch->fp = fopen(tmp_path, "wb");
+    if (fetch->fp == NULL) {
+        perror("Failed to open file");
+        char *msg = build_string(_("Failed to open file for writing: %s\n"), path);
+        error_add(msg);
+        free(msg);
+        unlink(tmp_path);
+        free(tmp_path);
+        curl_easy_cleanup(fetch->curl);
+        free(fetch);
+        return false;
+    }
 
-        fetch->res = curl_easy_perform(fetch->curl);
-        if (fetch->res != CURLE_OK) {
-            print(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
-            char *msg = build_string(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
-            error_add(msg);
-            free(msg);
-            fclose(fetch->fp);
-            curl_slist_free_all(chunk);
-            free(useragent);
-            curl_easy_cleanup(fetch->curl);
-            free(fetch);
-            return false;
-        }
+    struct curl_slist *chunk = NULL;
+    chunk = curl_slist_append(chunk, "Connection: keep-alive");
+    chunk = curl_slist_append(chunk, "DNT: 1");
+    chunk = curl_slist_append(chunk, "Sec-GPC: 1");
+    chunk = curl_slist_append(chunk, "Ymp: \"NE MUTLU TURKUM DIYENE\"");
+    curl_easy_setopt(fetch->curl, CURLOPT_HTTPHEADER, chunk);
+    char *useragent = build_string("Ymp fetcher/%s", VERSION);
+    if (useragent) {
+        curl_easy_setopt(fetch->curl, CURLOPT_USERAGENT, useragent);
+    }
+    curl_easy_setopt(fetch->curl, CURLOPT_URL, url);
+    curl_easy_setopt(fetch->curl, CURLOPT_WRITEFUNCTION, write_data);
+    curl_easy_setopt(fetch->curl, CURLOPT_WRITEDATA, fetch);
+    curl_easy_setopt(fetch->curl, CURLOPT_FOLLOWLOCATION, 1L);
 
-        curl_off_t clen = 0;
-        curl_easy_getinfo(fetch->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &clen);
-        fetch->total_size = (size_t) clen;
-        if (cb) {
-            cb(url, fetch->cur_size, fetch->total_size, userdata);
-        }
+    if (cb) {
+        curl_easy_setopt(fetch->curl, CURLOPT_XFERINFOFUNCTION, progress_callback);
+        curl_easy_setopt(fetch->curl, CURLOPT_XFERINFODATA, fetch);
+        curl_easy_setopt(fetch->curl, CURLOPT_NOPROGRESS, 0L);
+    }
 
+    fetch->res = curl_easy_perform(fetch->curl);
+    if (fetch->res != CURLE_OK) {
+        print(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
+        char *msg = build_string(_("Download failed: %s\n"), curl_easy_strerror(fetch->res));
+        error_add(msg);
+        free(msg);
         fclose(fetch->fp);
+        unlink(tmp_path);
         curl_slist_free_all(chunk);
         free(useragent);
         curl_easy_cleanup(fetch->curl);
+        free(tmp_path);
         free(fetch);
-        return true;
+        return false;
     }
 
-    if (!fetch->curl) {
-        error_add(_("Failed to initialize downloader.\n"));
+    curl_off_t clen = 0;
+    curl_easy_getinfo(fetch->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &clen);
+    fetch->total_size = (size_t) clen;
+    if (cb) {
+        cb(url, fetch->cur_size, fetch->total_size, userdata);
     }
+
+    bool ok = true;
+    if (fclose(fetch->fp) != 0) {
+        char *msg = build_string(_("Failed to write file: %s\n"), path);
+        error_add(msg);
+        free(msg);
+        ok = false;
+    }
+    if (ok && rename(tmp_path, path) != 0) {
+        char *msg = build_string(_("Failed to finalize download: %s\n"), path);
+        error_add(msg);
+        free(msg);
+        ok = false;
+    }
+    if (!ok) {
+        unlink(tmp_path);
+    }
+    curl_slist_free_all(chunk);
+    free(useragent);
+    curl_easy_cleanup(fetch->curl);
+    free(tmp_path);
     free(fetch);
-    return false;
+    return ok;
 }

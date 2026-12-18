@@ -84,7 +84,9 @@ void gui_yesno_draw() {
 }
 
 visible bool gui_yes_no(const char *title, const char *msg, bool def) {
-    gui_init();
+    if (!gui_init()) {
+        return def;
+    }
     saved_title = (char *) title;
     saved_msg = (char *) msg;
     saved_yesno = def;

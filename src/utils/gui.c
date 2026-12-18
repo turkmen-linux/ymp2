@@ -2,7 +2,9 @@
 #include <panel.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 #include <core/ymp.h>
@@ -46,6 +48,13 @@ bool init_ncurses(void) {
     if (initialized) {
         pthread_mutex_unlock(&gui_mutex);
         return true;
+    }
+
+    const char *term = getenv("TERM");
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) || !term ||
+        term[0] == '\0' || strcmp(term, "dumb") == 0) {
+        pthread_mutex_unlock(&gui_mutex);
+        return false;
     }
 
     signal(SIGWINCH, handle_resize);

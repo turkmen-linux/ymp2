@@ -67,6 +67,18 @@ Archive* archive_new();
 bool archive_load(Archive *data, const char* path);
 
 /**
+ * @brief Sets the output path for a new archive.
+ *
+ * Unlike archive_load(), this does not require the path to exist and
+ * does not read or validate an existing archive. Use it before
+ * archive_add()/archive_create() when writing a new archive.
+ *
+ * @param data Pointer to the Archive instance.
+ * @param path Output archive path.
+ */
+void archive_set_path(Archive *data, const char* path);
+
+/**
  * @brief Sets the target extraction path for the archive.
  *
  * @param data Pointer to the Archive instance.

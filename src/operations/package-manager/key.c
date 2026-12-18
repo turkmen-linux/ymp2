@@ -19,8 +19,8 @@ static int key_add(char **args) {
         error_add(_("Key name is not defined.\n"));
         return 1;
     }
-    if (!args[0] || !isfile(args[0]) || !endswith(args[0], ".asc")) {
-        char *msg = build_string(_("Invalid key file: %s\n"), args[0] ? args[0] : "");
+    if (!args || !args[0] || !isfile(args[0]) || !endswith(args[0], ".asc")) {
+        char *msg = build_string(_("Invalid key file: %s\n"), (args && args[0]) ? args[0] : "");
         error_add(msg);
         free(msg);
         return 1;
@@ -37,7 +37,7 @@ static int key_add(char **args) {
 static int key_remove(char **args) {
     int status = 0;
     char *destdir = get_value("DESTDIR");
-    for (size_t i = 0; args[i]; i++) {
+    for (size_t i = 0; args && args[i]; i++) {
         char *dest = build_string("%s/%s/gpg/%s.gpg", destdir, STORAGE, args[i]);
         if (isfile(dest)) {
             unlink(dest);

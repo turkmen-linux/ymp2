@@ -13,6 +13,8 @@ cfg = {
     'VERSION': meson.project_version(),
     'ARCH': arch,
     'DEBARCH': debarch,
+    'BUILD_TARGET': arch,
+    'DISTRO': 'turkmen',
     'BUILD_DIR': '/tmp/ymp-build/',
     'DISTRODIR': '/lib/turkmen',
     'PLUGINDIR': get_option('plugindir'),

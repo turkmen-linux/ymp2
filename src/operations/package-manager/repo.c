@@ -1,7 +1,9 @@
 #include <config.h>
+#include <libgen.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/variable.h>
@@ -22,28 +24,37 @@
 static int repo_update_op(const char *uri, const char *repo_name) {
     char *metadata = str_replace(uri, "$uri", "ymp-index.yaml");
     char *metadata_gpg = str_replace(uri, "$uri", "ymp-index.yaml.gpg");
-    char *name = str_replace(metadata, "/", "-");
     char *target = build_string("%s/%s/index/%s.yaml", get_value("DESTDIR"), STORAGE, repo_name);
     char *target_gpg = build_string("%s.gpg", target);
     char *keyring = build_string("%s/%s/gpg/%s.gpg", get_value("DESTDIR"), STORAGE, repo_name);
-    debug("update: %s => %s\n", name, target);
+    char *tmp_target = build_string("%s.tmp.%d", target, (int) getpid());
+    char *tmp_gpg = build_string("%s.gpg", tmp_target);
+    debug("update: %s => %s\n", metadata, target);
     int status = 0;
-    if (!fetch(metadata, target)) {
+    bool ignore = get_bool("ignore-gpg");
+
+    if (!metadata || !metadata_gpg || !target || !target_gpg || !keyring ||
+        !tmp_target || !tmp_gpg) {
+        error_add(_("Failed to allocate repository update path.\n"));
+        status = 1;
+        goto repo_update_op_free;
+    }
+    if (!fetch(metadata, tmp_target)) {
         char *msg = build_string(_("Failed to fetch repository index: %s\n"), metadata);
         error_add(msg);
         free(msg);
         status = 1;
         goto repo_update_op_free;
     }
-    if (!get_bool("ignore-gpg")) {
-        if (!fetch(metadata_gpg, target_gpg)) {
+    if (!ignore) {
+        if (!fetch(metadata_gpg, tmp_gpg)) {
             char *msg = build_string(_("Failed to fetch repository signature: %s\n"), metadata_gpg);
             error_add(msg);
             free(msg);
             status = 1;
             goto repo_update_op_free;
         }
-        if (!verify_file(target, keyring)) {
+        if (!verify_file(tmp_target, keyring)) {
             char *msg = build_string(_("GPG verification failed for repository: %s\n"), repo_name);
             error_add(msg);
             free(msg);
@@ -51,11 +62,35 @@ static int repo_update_op(const char *uri, const char *repo_name) {
             goto repo_update_op_free;
         }
     }
+    if (!move_file(tmp_target, target)) {
+        char *msg = build_string(_("Failed to store repository index: %s\n"), target);
+        error_add(msg);
+        free(msg);
+        status = 1;
+        goto repo_update_op_free;
+    }
+    if (!ignore) {
+        if (!move_file(tmp_gpg, target_gpg)) {
+            char *msg = build_string(_("Failed to store repository signature: %s\n"), target_gpg);
+            error_add(msg);
+            free(msg);
+            status = 1;
+            goto repo_update_op_free;
+        }
+    } else {
+        unlink(target_gpg);
+    }
 repo_update_op_free:
-    // free memory
+    if (tmp_target && isfile(tmp_target)) {
+        unlink(tmp_target);
+    }
+    if (tmp_gpg && isfile(tmp_gpg)) {
+        unlink(tmp_gpg);
+    }
     free(target);
     free(target_gpg);
-    free(name);
+    free(tmp_target);
+    free(tmp_gpg);
     free(metadata);
     free(metadata_gpg);
     free(keyring);
@@ -68,7 +103,7 @@ static int repo_update() {
     int status = 0;
     for (size_t r = 0; repos[r]; r++) {
         char *repo_file_path = build_string("%s/%s/sources.list.d/%s", get_value("DESTDIR"), STORAGE, repos[r]);
-        if (repo_file_path[0] == '.' || !isfile(repo_file_path)) {
+        if (repos[r][0] == '.' || !isfile(repo_file_path)) {
             free(repos[r]);
             free(repo_file_path);
             continue;
@@ -152,6 +187,14 @@ static int repo_index_op(char *file, PkgIndex *i) {
         status = 1;
         goto repo_index_op_free;
     }
+    if (strncmp(metadata, "ymp:\n", 5) != 0) {
+        char *msg = build_string(_("Invalid package metadata: %s\n"), file);
+        error_add(msg);
+        free(msg);
+        free(metadata);
+        status = 1;
+        goto repo_index_op_free;
+    }
     info(_("%s: %s\n"), "Index", file);
     i->md5 = calculate_md5(file);
     i->sha256 = calculate_sha256(file);
@@ -165,7 +208,7 @@ repo_index_op_free:
 static void move_packages(const char *path) {
     char **files = find(path);
     for (size_t i = 0; files[i]; i++) {
-        if (endswith(files[i], ".ymp")) {
+        if (!endswith(files[i], ".ymp")) {
             free(files[i]);
             continue;
         }
@@ -186,8 +229,11 @@ static void move_packages(const char *path) {
         } else {
             arch = yaml_get_value(pkg->metadata, "arch");
         }
-        char *target = build_string("%s/%c/%s/%s_%s_%d_%s.ymp", path, c, pkg->name, pkg->name, pkg->version, pkg->release, arch);
-        // move file
+        char *target = build_string("%s/%c/%s/%s_%s_%d_%s.ymp", path, c, pkg->name, pkg->name, pkg->version, pkg->release, arch ? arch : "unknown");
+        // create target directory and move file
+        char *dir_copy = strdup(target);
+        create_dir(dirname(dir_copy));
+        free(dir_copy);
         move_file(files[i], target);
         // free memory
         free(target);
@@ -204,18 +250,48 @@ static int repo_index(const char *path) {
         error_add(_("Repository name is undefined. Use --name=xxx\n"));
         return 1;
     }
+    const char *repicent = get_value("repicent");
+    if (!repicent || strlen(repicent) < 1) {
+        error_add(_("Failed to set GPG representative.\n"));
+        return 1;
+    }
+    if (!isdir(path)) {
+        char *msg = build_string(_("Package directory not found: %s\n"), path);
+        error_add(msg);
+        free(msg);
+        return 1;
+    }
     if (get_bool("move")) {
         move_packages(path);
     }
     int status = 0;
     char **files = find(path);
+    if (!files) {
+        error_add(_("Failed to scan package directory.\n"));
+        return 1;
+    }
     jobs *j = jobs_new();
-    // calculate len
+    if (!j) {
+        for (size_t i = 0; files[i]; i++) {
+            free(files[i]);
+        }
+        free(files);
+        error_add(_("Failed to create job manager.\n"));
+        return 1;
+    }
     size_t len = 0;
     for (len = 0; files[len]; len++) {
     }
-    PkgIndex out[len];
-    memset(out, 0, sizeof(out));
+    PkgIndex *out = calloc(len + 1, sizeof(PkgIndex));
+    if (!out) {
+        jobs_unref(j);
+        for (size_t i = 0; files[i]; i++) {
+            free(files[i]);
+        }
+        free(files);
+        error_add(_("Failed to allocate index entries.\n"));
+        return 1;
+    }
     // scan all files
     size_t cur = 0;
     for (size_t i = 0; files[i]; i++) {
@@ -228,6 +304,11 @@ static int repo_index(const char *path) {
         cur++;
     }
     jobs_run(j);
+    if (j->failed) {
+        error_add(_("Failed to index one or more packages.\n"));
+        status = 1;
+        goto repo_index_free;
+    }
     // write index to file
     char index_path[PATH_MAX];
     snprintf(index_path, sizeof(index_path), "%s/ymp-index.yaml", path);
@@ -242,23 +323,19 @@ static int repo_index(const char *path) {
     }
     fprintf(f, "index:\n");
     fprintf(f, "  name: %s\n", name);
-    fprintf(f, "  date: %ld\n", get_epoch());
+    fprintf(f, "  date: %ld\n", (long) (get_epoch() / 1000000));
     for (size_t i = 0; i < cur; i++) {
         if (out[i].metadata) {
             fprintf(f, "%s", out[i].metadata);
             fprintf(f, "    md5: %s\n", out[i].md5);
             fprintf(f, "    sha256: %s\n", out[i].sha256);
-            fprintf(f, "    size: %ld\n", out[i].size);
+            fprintf(f, "    size: %ld\n", (long) out[i].size);
             fprintf(f, "    uri: %s\n", out[i].uri);
         }
     }
-    char *repicent = get_value("repicent");
-    if (strlen(repicent) < 1) {
-        error_add(_("Failed to set GPG representative.\n"));
-        status = 1;
-        goto repo_index_free;
-    }
-    set_gpg_repicent(repicent);
+    fclose(f);
+    f = NULL;
+    set_gpg_repicent((char *) repicent);
     if (!gpg_sign_file(index_path)) {
         char *msg = build_string(_("Failed to sign repository index: %s\n"), index_path);
         error_add(msg);
@@ -278,6 +355,7 @@ repo_index_free:
             free(out[i].md5);
         }
     }
+    free(out);
     for (size_t i = 0; files[i]; i++) {
         free(files[i]);
     }
@@ -287,8 +365,12 @@ repo_index_free:
 
 static int repo_del() {
     int status = 0;
+    if (strlen(get_value("name")) == 0) {
+        error_add(_("Repository name is not defined. Use --name=xxx\n"));
+        return 1;
+    }
     char *name = str_replace(get_value("name"), "/", "-");
-    char *repo_path = build_string("%s/%s/sources.list.d/", get_value("DESTDIR"), STORAGE, name);
+    char *repo_path = build_string("%s/%s/sources.list.d/%s", get_value("DESTDIR"), STORAGE, name);
     if (!isfile(repo_path)) {
         char *msg = build_string(_("Repository not found: %s\n"), name);
         error_add(msg);
@@ -304,14 +386,27 @@ repo_del_free:
 }
 
 static int repo_main(void **args) {
+    char **vargs = (char **) args;
     if (get_bool("update")) {
         return repo_update();
     } else if (get_bool("add")) {
-        return repo_add(((char **) args)[0]);
+        if (!vargs || !vargs[0]) {
+            error_add(_("Repository URI is not specified.\n"));
+            return 1;
+        }
+        if (strlen(get_value("name")) == 0) {
+            error_add(_("Repository name is not defined. Use --name=xxx\n"));
+            return 1;
+        }
+        return repo_add(vargs[0]);
     } else if (get_bool("remove")) {
         return repo_del();
     } else if (get_bool("index")) {
-        return repo_index(((char **) args)[0]);
+        if (!vargs || !vargs[0]) {
+            error_add(_("Package path is not specified.\n"));
+            return 1;
+        }
+        return repo_index(vargs[0]);
     }
     return 0;
 }

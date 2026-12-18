@@ -81,6 +81,7 @@ static void load_default_variables(VariableManager *manager) {
 #endif
     // build
     variable_set_value(manager, "build:cc", "gcc");
+    variable_set_value(manager, "build:cxx", "g++");
     variable_set_value(manager, "build:cflags", "-O2 -s");
     variable_set_value(manager, "build:cxxflags", "-O2 -s");
     variable_set_value(manager, "build:ldflags", "");

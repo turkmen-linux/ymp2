@@ -23,7 +23,7 @@ visible Archive *archive_new() {
     data->add_list_size = 0;
     data->errors = array_new();
     data->a = array_new();
-    data->preserve_perm = false;
+    data->preserve_perm = true;
     return data;
 }
 
@@ -40,6 +40,14 @@ visible void archive_unref(Archive *data) {
         data->archive = NULL;
     }
     free(data);
+}
+
+visible void archive_set_path(Archive *data, const char *path) {
+    if (!data) {
+        return;
+    }
+    free(data->archive_path);
+    data->archive_path = path ? strdup(path) : NULL;
 }
 
 visible bool archive_load(Archive *data, const char *path) {

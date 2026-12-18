@@ -9,6 +9,7 @@
 
 extern void gui_handle_resize();
 extern gui_display_t current_display;
+extern bool initialized;
 
 static WINDOW *p_win = NULL;
 static gui_progress_bar_t progress_bars[GUI_MAX_BARS];
@@ -71,8 +72,10 @@ visible int gui_progress_add(const char *id, const char *title, const char *msg,
         return -1;
 
     if (progress_bar_count == 0) {
+        if (!gui_init()) {
+            return -1;
+        }
         current_display = GUI_DISPLAY_PROGRESS;
-        gui_init();
     }
 
     pthread_mutex_lock(&p_mutex);
@@ -147,6 +150,9 @@ visible void gui_progress_remove(const char *id) {
 }
 
 static void gui_progress_draw(void) {
+    if (!initialized) {
+        return;
+    }
     pthread_mutex_lock(&p_mutex);
 
     gui_handle_resize();

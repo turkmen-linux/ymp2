@@ -41,11 +41,17 @@ visible OperationManager *operation_manager_new() {
 }
 
 visible void operation_manager_unref(OperationManager *manager) {
+    if (!manager) {
+        return;
+    }
     free(manager->priv_data);
     for (size_t i = 0; i < manager->length; i++) {
         if (manager->operations[i].help) {
             help_unref(manager->operations[i].help);
         }
+    }
+    if (manager->on_error.help) {
+        help_unref(manager->on_error.help);
     }
     free(manager->operations);
     free(manager);
@@ -101,7 +107,9 @@ int visible operation_main(OperationManager *manager, const char *name, void *ar
         return 0;
     }
     size_t len = 0;
-    for (len = 0; ((char **) args)[len]; len++) {
+    if (args) {
+        for (len = 0; ((char **) args)[len]; len++) {
+        }
     }
     int status = 1;
     OperationManagerPriv *priv = (OperationManagerPriv *) manager->priv_data;

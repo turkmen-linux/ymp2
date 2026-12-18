@@ -53,7 +53,11 @@ static int install_cb(Package *p, int num) {
         return 1;
     }
     if (get_bool("sync-single")) {
-        return quarantine_validate();
+        if (!quarantine_validate()) {
+            error_add(_("Quarantine validation failed.\n"));
+            return 1;
+        }
+        return 0;
     }
     return 0;
 }
@@ -66,7 +70,18 @@ static int install_local_cb(Package *p, int num) {
 
 static array *scheduled = NULL;
 
-static void install_schedule(char *name, jobs *download_jobs, jobs *install_jobs) {
+static bool package_name_installed(const char *name) {
+    if (!name) {
+        return false;
+    }
+    char *destdir = variable_get_value(global->variables, "DESTDIR");
+    char *meta = build_string("%s/%s/metadata/%s.yaml", destdir, STORAGE, name);
+    bool installed = isfile(meta);
+    free(meta);
+    return installed;
+}
+
+static bool install_schedule(char *name, jobs *download_jobs, jobs *install_jobs) {
     if (isfile(name)) {
         Package *p = package_new();
         if (!p || !package_load_from_file(p, name)) {
@@ -76,22 +91,35 @@ static void install_schedule(char *name, jobs *download_jobs, jobs *install_jobs
             char *msg = build_string(_("Failed to load package file: %s\n"), name);
             error_add(msg);
             free(msg);
-            return;
+            return false;
+        }
+        bool ok = true;
+        if (!get_bool("ignore-dependency")) {
+            for (size_t i = 0; p->dependencies && p->dependencies[i]; i++) {
+                if (package_name_installed(p->dependencies[i])) {
+                    continue;
+                }
+                if (!install_schedule(p->dependencies[i], download_jobs, install_jobs)) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (!ok) {
+            package_unref(p);
+            return false;
         }
         jobs_add(install_jobs, (callback) install_local_cb, p, (void *) 1);
-        for (size_t i = 0; p->dependencies && p->dependencies[i]; i++) {
-            install_schedule(p->dependencies[i], download_jobs, install_jobs);
-        }
-        return;
+        return true;
     }
     // Resolve dependencies
     Package **res = resolve_dependency(name);
-    if (res == NULL) {
-        return;
+    if (res == NULL || res[0] == NULL) {
+        return false;
     }
     // Define jobs
     for (size_t i = 0; res[i]; i++) {
-        if (package_is_installed(res[i])) {
+        if (package_is_installed(res[i]) && !get_bool("reinstall")) {
             continue;
         }
         if (array_has(scheduled, res[i]->name)) {
@@ -101,6 +129,7 @@ static void install_schedule(char *name, jobs *download_jobs, jobs *install_jobs
         jobs_add(download_jobs, (callback) download_cb, res[i], (void *) (i + 1));
         jobs_add(install_jobs, (callback) install_cb, res[i], (void *) (i + 1));
     }
+    return true;
 }
 
 static int install_main(char **args) {
@@ -111,7 +140,7 @@ static int install_main(char **args) {
     Repository **repos = resolve_begin();
     if (repos == NULL) {
         bool has_local = false;
-        for (size_t r = 0; args[r]; r++) {
+        for (size_t r = 0; args && args[r]; r++) {
             if (isfile(args[r])) {
                 has_local = true;
                 break;
@@ -141,7 +170,9 @@ static int install_main(char **args) {
         char **need_upgrade = resolve_upgrade(repos);
         if (need_upgrade) {
             for (size_t u = 0; need_upgrade[u]; u++) {
-                install_schedule(need_upgrade[u], download_jobs, install_jobs);
+                if (!install_schedule(need_upgrade[u], download_jobs, install_jobs)) {
+                    status = 1;
+                }
             }
             // Clean up
             for (size_t i = 0; need_upgrade[i]; i++) {
@@ -152,8 +183,13 @@ static int install_main(char **args) {
     }
 
     // Resolve requested packages
-    for (size_t r = 0; args[r]; r++) {
-        install_schedule(args[r], download_jobs, install_jobs);
+    for (size_t r = 0; args && args[r]; r++) {
+        if (!install_schedule(args[r], download_jobs, install_jobs)) {
+            status = 1;
+        }
+    }
+    if (status != 0) {
+        goto install_main_free;
     }
 
     // Download packages

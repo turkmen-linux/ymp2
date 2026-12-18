@@ -736,7 +736,20 @@ static char *debian_convert_target(const char *file) {
     if (endswith(copy, ".deb")) {
         copy[strlen(copy) - 4] = '\0';
     }
-    char *target = build_string("%s.ymp", copy);
+    char *base_copy = strdup(copy);
+    char *base = basename(base_copy);
+    char *target = NULL;
+    char *output = get_value("output");
+    if (!output || strlen(output) == 0) {
+        output = get_value("target");
+    }
+    if (output && strlen(output) > 0) {
+        create_dir(output);
+        target = build_string("%s/%s.ymp", output, base);
+    } else {
+        target = build_string("%s.ymp", copy);
+    }
+    free(base_copy);
     free(copy);
     free(real);
     return target;

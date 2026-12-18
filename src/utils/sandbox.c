@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <errno.h>
 #include <libintl.h>
 #include <sched.h>
 #include <stdio.h>
@@ -58,17 +59,8 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
         perror("unshare");
         exit(1);
     }
-    // Isolate the mount namespace so mounts do not leak to the host.
-    if (mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL) < 0) {
-        perror("mount");
-        exit(1);
-    }
-    // Isolate the hostname.
-    if (sethostname(sandbox->hostname, strlen(sandbox->hostname)) < 0) {
-        perror("hostname");
-        exit(1);
-    }
-    // Map the current user to root inside the sandbox.
+    // Map the current user to root inside the sandbox before performing
+    // privileged operations in the new namespaces.
     FILE *setgroups = fopen("/proc/self/setgroups", "w");
     if (setgroups) {
         fprintf(setgroups, "deny");
@@ -76,6 +68,16 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
     }
     write_id_map("/proc/self/uid_map", sandbox->uid);
     write_id_map("/proc/self/gid_map", sandbox->gid);
+    // Isolate the mount namespace so mounts do not leak to the host.
+    if (mount(NULL, "/", NULL, MS_PRIVATE | MS_REC, NULL) < 0) {
+        perror("mount");
+        exit(1);
+    }
+    // Isolate the hostname. Some container runtimes block sethostname with
+    // seccomp even inside a new UTS namespace, so failure is non-fatal.
+    if (sethostname(sandbox->hostname, strlen(sandbox->hostname)) < 0) {
+        debug("hostname: %s\n", strerror(errno));
+    }
 
     // New rootfs.
     create_dir("/tmp/ymp-root");

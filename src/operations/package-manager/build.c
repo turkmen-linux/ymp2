@@ -16,6 +16,9 @@ static char *git_clone(const char *git_url) {
     char *destdir = get_value("DESTDIR");
     char *git = which("git");
     char *ret = build_string("%s/%s/.cache/%s", destdir, BUILD_DIR, basename((char *) git_url));
+    char *parent = strdup(ret);
+    create_dir(dirname(parent));
+    free(parent);
     char *args[] = { git, "clone", "--depth=1", (char *) git_url, ret, NULL };
     int rc = run_args(args);
     free(git);
@@ -55,6 +58,13 @@ static int build(void **args) {
             return 1;
         }
         char *spkg = create_package(cache);
+        if (!spkg) {
+            error_add(_("Failed to create source package.\n"));
+            free(cache);
+            args[i] = orig_arg;
+            free(git_path);
+            return 1;
+        }
         char *sname = ympbuild_source_filename(args[i]);
         if (!sname) {
             char *msg = build_string(_("Failed to determine source package filename for: %s\n"), args[i]);
@@ -67,8 +77,17 @@ static int build(void **args) {
             return 1;
         }
         char *target_sfile = build_string("%s/%s", target, sname);
-        if (spkg) {
-            (void) move_file(spkg, target_sfile);
+        if (!move_file(spkg, target_sfile)) {
+            char *msg = build_string(_("Failed to move source package to: %s\n"), target_sfile);
+            error_add(msg);
+            free(msg);
+            free(spkg);
+            free(sname);
+            free(target_sfile);
+            free(cache);
+            args[i] = orig_arg;
+            free(git_path);
+            return 1;
         }
         debug("Bulid cache %s\n", cache);
         if (!isdir(cache)) {
@@ -99,12 +118,15 @@ static int build(void **args) {
         char *pname = ympbuild_package_filename(args[i]);
         char *target_pfile = pname ? build_string("%s/%s", target, pname) : NULL;
         create_dir(target);
+        int result = 0;
         if (!pkg || !target_pfile) {
             error_add(_("Failed to create binary package.\n"));
+            result = 1;
         } else if (!move_file(pkg, target_pfile)) {
             char *msg = build_string(_("Failed to move package to: %s\n"), target_pfile);
             error_add(msg);
             free(msg);
+            result = 1;
         }
         free(fbuild);
         free(spkg);
@@ -112,7 +134,7 @@ static int build(void **args) {
         free(pname);
         free(sname);
         free(cache);
-        if (get_bool("install") && target_pfile) {
+        if (get_bool("install") && target_pfile && result == 0) {
             char *iargs[] = { target_pfile, NULL };
             int status = operation_main(global->manager, "install", iargs);
             if (status != 0) {
@@ -127,6 +149,9 @@ static int build(void **args) {
         free(target_sfile);
         args[i] = orig_arg;
         free(git_path);
+        if (result != 0) {
+            return result;
+        }
     }
     return 0;
 }

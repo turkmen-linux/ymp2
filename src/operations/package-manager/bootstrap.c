@@ -25,8 +25,10 @@ static int bootstrap_main(char **args) {
     if (!mirror || strlen(mirror) == 0) {
         error_add(_("Mirror is not defined. Please use --mirror .\n"));
     }
-    if (!destdir || strlen(destdir) == 0 || strcmp(destdir, "/") == 0) {
+    if (!destdir || strlen(destdir) == 0) {
         error_add(_("Destdir is not defined. Please use --destdir .\n"));
+    } else if (strcmp(destdir, "/") == 0) {
+        error_add(_("Destdir cannot be '/'.\n"));
     }
     if (destdir && strlen(destdir) > 0) {
         char *os_release = build_string("%s/etc/os-release", destdir);
@@ -164,6 +166,9 @@ static int bootstrap_main(char **args) {
 
         char *hook = build_string("/etc/sysconf.d/%s", base_packages[i]);
         char *chroot = which("chroot");
+        if (!chroot) {
+            chroot = strdup("chroot");
+        }
         if (!strchr(chroot, '/')) {
             const char *candidates[] = { "/usr/sbin/chroot", "/sbin/chroot", "/usr/bin/chroot", NULL };
             for (size_t c = 0; candidates[c]; c++) {

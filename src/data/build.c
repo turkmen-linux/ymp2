@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/operations.h>
@@ -15,10 +16,12 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <utils/archive.h>
+#include <utils/error.h>
 #include <utils/fetcher.h>
 #include <utils/file.h>
 #include <utils/gui.h>
 #include <utils/hash.h>
+#include <utils/process.h>
 #include <utils/sandbox.h>
 #include <utils/string.h>
 #include <utils/tty.h>
@@ -160,7 +163,7 @@ visible int ympbuild_check(char *ympfile) {
         char *args[] = { "/bin/bash", "-n", ympfile, NULL };
         char *envs[] = { "PATH=/usr/bin:/usr/sbin:/bin:/sbin/", NULL };
         execve(args[0], args, envs);
-        exit(1);
+        _exit(1);
     } else {
         int status = 0;
         (void) waitpid(pid, &status, 0);
@@ -211,9 +214,9 @@ visible int ympbuild_run_function(ympbuild *ymp, const char *name) {
             "%s\n"
             "set -e \n"
             "declare -r ACTION=%s\n"
-            "if declare -F %s ; then\n"
+            "if declare -F %s >/dev/null ; then\n"
             "    for type in ${buildtypes[@]} main; do\n"
-            "        export BUILDTYLPE=$type\n"
+            "        export BUILDTYPE=$type\n"
             "        %s\n"
             "    done\n"
             "fi",
@@ -230,7 +233,7 @@ visible int ympbuild_run_function(ympbuild *ymp, const char *name) {
             free(command);
             free(envs[0]);
             free(envs[1]);
-            return -1;
+            _exit(1);
         }
         execve(args[0], args, envs);
         warning(_("Failed to execute build command.\n"));
@@ -261,7 +264,7 @@ static void binary_process(const char *path) {
         return;
     }
     for (size_t i = 0; inodes[i]; i++) {
-        if (endswith(inodes[i], ".a")) {
+        if (endswith(inodes[i], ".a") || issymlink(inodes[i])) {
             free(inodes[i]);
             continue;
         }
@@ -270,21 +273,26 @@ static void binary_process(const char *path) {
             continue;
         }
         print(_("Stripping: %s\n"), inodes[i] + strlen(path) + 7);
+        char *objcopy = which("objcopy");
         pid_t pid = fork();
         if (pid == 0) {
             char *cmd[] = {
-                "objcopy", "-R", ".comment", "-R", ".note", "-R", ".debug_info",
+                objcopy, "-R", ".comment", "-R", ".note", "-R", ".debug_info",
                 "-R", ".debug_aranges", "-R", ".debug_pubnames", "-R", ".debug_pubtypes",
                 "-R", ".debug_abbrev", "-R", ".debug_line", "-R", ".debug_str",
                 "-R", ".debug_ranges", "-R", ".debug_loc", inodes[i], NULL
             };
             char *envs[] = { "PATH=/usr/bin:/usr/sbin:/bin:/sbin", NULL };
-            execve(cmd[0], cmd, envs);
-            exit(1);
+            execve(objcopy, cmd, envs);
+            _exit(1);
         } else {
             int status = 0;
             (void) waitpid(pid, &status, 0);
+            if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+                warning(_("Failed to strip: %s\n"), inodes[i]);
+            }
         }
+        free(objcopy);
         free(inodes[i]);
     }
     free(inodes);
@@ -323,6 +331,12 @@ static bool get_resource(const char *resource_path, const char *resource_name, s
             free(target_file_path);
             target_file_path = build_string("%s/%s", cache_directory, source_file_name);
             operation_status = copy_file(local_file_path, target_file_path);
+        } else if (strstr(source_url, "://") == NULL) {
+            char *msg = build_string(_("Source file not found: %s\n"), local_file_path);
+            print("%s", msg);
+            error_add(msg);
+            free(msg);
+            operation_status = false;
         } else {
             if (isatty(STDOUT_FILENO)) {
                 gui_progress_add(resource_name, "Downloading", source_url, 0);
@@ -335,6 +349,21 @@ static bool get_resource(const char *resource_path, const char *resource_name, s
         }
 
         free(local_file_path);
+    }
+
+    if (!operation_status) {
+        if (!isfile(target_file_path) || strstr(source_url, "://") != NULL) {
+            /* Remove partial downloads so they do not poison later builds. */
+            if (isfile(target_file_path)) {
+                unlink(target_file_path);
+            }
+        }
+        char *msg = build_string(_("Failed to fetch source: %s\n"), source_url);
+        error_add(msg);
+        free(msg);
+        free(cache_directory);
+        free(target_file_path);
+        return false;
     }
 
     // Check the hash of the downloaded or copied file
@@ -350,6 +379,7 @@ static bool get_resource(const char *resource_path, const char *resource_name, s
         warning(_("Hash verification skipped for: %s\n"), source_file_name);
     } else if (!iseq(actual_hash, (char *) expected_hash)) {
         print(_("Archive hash verification failed:\n  -> Expected: %s\n  -> Received: %s\n"), expected_hash, actual_hash);
+        unlink(target_file_path);
         free(actual_hash);
         free(cache_directory);
         free(target_file_path);
@@ -452,6 +482,9 @@ static void configure_header(ympbuild *ymp) {
     header_replace(ymp->header, "@ARCH@", ARCH);
     header_replace(ymp->header, "@DEBARCH@", DEBARCH);
     header_replace(ymp->header, "@DISTRODIR@", DISTRODIR);
+    header_replace(ymp->header, "@VERSION@", VERSION);
+    header_replace(ymp->header, "@BUILD_TARGET@", BUILD_TARGET);
+    header_replace(ymp->header, "@DISTRO@", DISTRO);
 #undef header_replace
     char **flag = get_uses(ymp);
     for (size_t i = 0; flag[i]; i++) {
@@ -536,7 +569,7 @@ static void generate_links_files(const char *path) {
 }
 
 static char *metadata_vars[] = { "name", "version", "description", "release", NULL };
-static char *source_arrs[] = { "depends", "makedepends", "arch", "provides", "replaces", "source", NULL };
+static char *source_arrs[] = { "depends", "makedepends", "arch", "provides", "replaces", "source", "group", NULL };
 
 static char *getArch() {
     struct utsname buffer;
@@ -586,6 +619,26 @@ static void generate_metadata(ympbuild *ymp, bool is_source) {
         if (arch_line) {
             array_add(a, arch_line);
             free(arch_line);
+        }
+        char **groups = ympbuild_get_array(ymp, "group");
+        if (groups && groups[0] && strlen(groups[0]) > 0) {
+            array_add(a, "    group:\n");
+            for (size_t i = 0; groups[i]; i++) {
+                if (strlen(groups[i]) == 0) {
+                    continue;
+                }
+                char *line = build_string("      - %s\n", groups[i]);
+                if (line) {
+                    array_add(a, line);
+                    free(line);
+                }
+            }
+        }
+        if (groups) {
+            for (size_t i = 0; groups[i]; i++) {
+                free(groups[i]);
+            }
+            free(groups);
         }
 
         // Create an array to hold dependencies
@@ -691,7 +744,7 @@ static void generate_metadata(ympbuild *ymp, bool is_source) {
             array_add(a, "    use-flags:\n");
         }
         for (size_t i = 0; flags && flags[i] && strlen(flags[i]) > 0; i++) {
-            char *line = build_string("      - %s:\n", flags[i]);
+            char *line = build_string("      - %s\n", flags[i]);
             if (line) {
                 array_add(a, line);
                 free(line);
@@ -701,20 +754,27 @@ static void generate_metadata(ympbuild *ymp, bool is_source) {
         // Add dependencies for each use flag
         for (size_t i = 0; flags && flags[i]; i++) {
             if (strlen(flags[i]) > 0) {
-                char *hline = build_string("    %s-depends:\n", flags[i]);
-                if (hline) {
-                    array_add(a, hline);
-                    free(hline);
-                }
                 char *key = build_string("%s_depends", flags[i]);
                 char **deps = key ? ympbuild_get_array(ymp, key) : NULL;
                 free(key);
-                for (size_t j = 0; deps && deps[j]; j++) {
-                    char *line = build_string("      - %s\n", deps[j]);
-                    if (line) {
-                        array_add(a, line);
-                        free(line);
+                if (deps && deps[0] && strlen(deps[0]) > 0) {
+                    char *hline = build_string("    %s-depends:\n", flags[i]);
+                    if (hline) {
+                        array_add(a, hline);
+                        free(hline);
                     }
+                    for (size_t j = 0; deps[j]; j++) {
+                        if (strlen(deps[j]) == 0) {
+                            continue;
+                        }
+                        char *line = build_string("      - %s\n", deps[j]);
+                        if (line) {
+                            array_add(a, line);
+                            free(line);
+                        }
+                    }
+                }
+                for (size_t j = 0; deps && deps[j]; j++) {
                     free(deps[j]);  // Free each dependency string
                 }
                 free(deps);  // Free the array of dependencies
@@ -751,6 +811,12 @@ visible char *build_source_from_path(const char *path) {
         free(ympfile);
         return NULL;
     }
+    if (ympbuild_check(ympfile) != 0) {
+        print(_("Syntax error detected in ympbuild file.\n"));
+        error_add(_("Syntax error detected in ympbuild file.\n"));
+        free(ympfile);
+        return NULL;
+    }
 
     // Allocate memory for a new ympbuild structure
     ympbuild *ymp = calloc(1, sizeof(ympbuild));
@@ -770,14 +836,20 @@ visible char *build_source_from_path(const char *path) {
     // Define variables for name and version from the ympbuild context
     char *name = ympbuild_get_value(ymp, "name");
     char *version = ympbuild_get_value(ymp, "version");
-    if (!name || !version) {
+    char *release = ympbuild_get_value(ymp, "release");
+    if (!name || strlen(name) == 0 || !version || strlen(version) == 0 ||
+        !release || strlen(release) == 0) {
+        print(_("ympbuild must define non-empty name, version and release.\n"));
+        error_add(_("ympbuild must define non-empty name, version and release.\n"));
         free(name);
         free(version);
+        free(release);
         free(ymp->ctx);
         free(ymp);
         free(ympfile);
         return NULL;
     }
+    free(release);
 
     // Create a source cache directory path based on name and version
     char *src_cache = build_string("%s/cache/%s-%s/", BUILD_DIR, name, version);
@@ -822,7 +894,26 @@ visible char *build_source_from_path(const char *path) {
     // Copy resources based on the source array and hash
     char **sources = ympbuild_get_array(ymp, "source");
     bool resource_ok = true;
-    for (size_t i = 0; sources && sources[i] && hashs && hashs[i]; i++) {
+    size_t source_count = 0;
+    size_t hash_count = 0;
+    while (sources && sources[source_count] && strlen(sources[source_count]) > 0) {
+        source_count++;
+    }
+    while (hashs && hashs[hash_count] && strlen(hashs[hash_count]) > 0) {
+        hash_count++;
+    }
+    if (source_count > 0) {
+        if (hash_count == 0) {
+            print(_("No hash entries provided for sources.\n"));
+            error_add(_("No hash entries provided for sources.\n"));
+            resource_ok = false;
+        } else if (hash_count < source_count) {
+            print(_("Each source entry needs a corresponding hash entry.\n"));
+            error_add(_("Each source entry needs a corresponding hash entry.\n"));
+            resource_ok = false;
+        }
+    }
+    for (size_t i = 0; resource_ok && sources && sources[i] && strlen(sources[i]) > 0; i++) {
         // Get the resource and check for success
         char *rname = build_string("%s-%s", name, version);
         bool ok = rname && get_resource(path, rname, hash_type, sources[i], hashs[i]);
@@ -926,6 +1017,9 @@ visible char *build_binary_from_path(const char *path) {
         remove_all(ymp->path);
     }
     create_dir(ymp->path);
+    char *output_dir = build_string("%s/output", ymp->path);
+    create_dir(output_dir);
+    free(output_dir);
 
     // Configure the header for the build
     configure_header(ymp);
@@ -1122,22 +1216,23 @@ visible char *create_package(const char *path) {
     // If the "source" area exists in the metadata, create a package
     if (yaml_has_area(metadata, "source")) {
         Archive *a = archive_new();         // Create a new archive object
-        if (!a || !archive_load(a, ret)) {  // Load the package file
-            if (a) {
-                archive_unref(a);
-            }
+        if (!a) {
             free(metadata);
             free(metadata_file);
             free(ret);
             rc = chdir(curdir);
             return NULL;
         }
+        archive_set_path(a, ret);            // Set the output archive path
         archive_set_type(a, "zip", "none");  // Set the archive type to ZIP
 
         // Find all files in the specified path
         char **files = find(path);
         for (size_t i = 0; files && files[i]; i++) {
-            // Add each file to the archive, adjusting the path
+            // Skip the archive being created and add each file with a relative path
+            if (iseq(files[i], ret) || endswith(files[i], "/package.zip")) {
+                continue;
+            }
             archive_add(a, files[i] + strlen(path) + 1);
         }
 
@@ -1156,9 +1251,9 @@ visible char *create_package(const char *path) {
         // Create a new archive object for packaging files
         Archive *a = archive_new();
 
-        // Load the specified TAR.GZ package file into the archive object
+        // Set up the TAR.GZ package file for writing
         char *datafile = build_string("%s/data.tar.gz", path);
-        if (!a || !datafile || !archive_load(a, datafile)) {
+        if (!a || !datafile) {
             if (a) {
                 archive_unref(a);
             }
@@ -1169,6 +1264,7 @@ visible char *create_package(const char *path) {
             rc = chdir(curdir);
             return NULL;
         }
+        archive_set_path(a, datafile);
 
         // Set the archive type to TAR with GZIP compression
         archive_set_type(a, "tar", "gzip");
@@ -1233,11 +1329,8 @@ visible char *create_package(const char *path) {
         // Create a new archive object for the final package
         a = archive_new();
 
-        // Load the previously created package file into the new archive object
-        if (!a || !archive_load(a, ret)) {
-            if (a) {
-                archive_unref(a);
-            }
+        // Set up the final package archive
+        if (!a) {
             free(datafile);
             free(metadata);
             free(metadata_file);
@@ -1245,6 +1338,7 @@ visible char *create_package(const char *path) {
             rc = chdir(curdir);
             return NULL;
         }
+        archive_set_path(a, ret);
 
         // Set the archive type to ZIP with no compression
         archive_set_type(a, "zip", "none");

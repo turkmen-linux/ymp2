@@ -4,6 +4,7 @@
 
 #include <core/interpreter.h>
 #include <core/logger.h>
+#include <core/variable.h>
 #include <core/ymp.h>
 #include <utils/color.h>
 #include <utils/error.h>
@@ -15,41 +16,42 @@
 
 visible int ymp_main(int argc, char **argv) {
     Ymp *ymp = ymp_init();  // Create ymp context
-    if (argc > 1) {
-        bool show_ver = false;
-        for (int i = 0; argv[i]; i++) {
-            if (iseq(argv[i], "--version")) {
-                color_print(BOLD, COLOR_RED, "YMP");
-                print("    : %serli ve %silli %sackage manager\n",
-                      red "Y" nop, red "M" nop, red "P" nop);
-                print(_("Version: ymp %s\n"), VERSION);
-                print(_("YMP is a reliable and efficient package manager.\n"));
-                show_ver = true;
-            } else if (show_ver && iseq(argv[i], "--flag")) {
+    if (argc > 1 && iseq(argv[1], "--version")) {
+        color_print(BOLD, COLOR_RED, "YMP");
+        print("    : %serli ve %silli %sackage manager\n",
+              red "Y" nop, red "M" nop, red "P" nop);
+        print(_("Version: ymp %s\n"), VERSION);
+        print(_("YMP is a reliable and efficient package manager.\n"));
+        for (int i = 2; i < argc; i++) {
+            if (iseq(argv[i], "--flag")) {
                 char *flag = readfile(":/flag.txt");
                 print("\n%s\n", flag ? flag : "");
                 free(flag);
             }
         }
-        if (show_ver) {
-            fflush(NULL);
-            ymp_unref(ymp);
-            return 0;
-        }
-        if (isfile(argv[1])) {
-            char *script = readfile(argv[1]);
-            int script_status = script ? run_script(script) : 1;
-            free(script);
-            fflush(NULL);
-            ymp_unref(ymp);
-            return script_status;
-        }
-        ymp_add(ymp, argv[1], parse_args(argv + 2, false));
-    } else {
-        print(_("Please provide a command. Use 'ymp help' for usage information.\n"));
         fflush(NULL);
         ymp_unref(ymp);
-        return 1;
+        return 0;
+    }
+    char **args = argc > 1 ? parse_args(argv + 1, false) : NULL;
+    if (!args || !args[0]) {
+        if (iseq(variable_get_value(ymp->variables, "help"), "true")) {
+            ymp_add(ymp, "help", NULL);
+        } else {
+            print(_("Please provide a command. Use 'ymp help' for usage information.\n"));
+            fflush(NULL);
+            ymp_unref(ymp);
+            return 1;
+        }
+    } else if (isfile(args[0])) {
+        char *script = readfile(args[0]);
+        int script_status = script ? run_script(script) : 1;
+        free(script);
+        fflush(NULL);
+        ymp_unref(ymp);
+        return script_status;
+    } else {
+        ymp_add(ymp, args[0], args[1] ? (void *) (args + 1) : NULL);
     }
     if (getenv("DEBUG") != NULL) {
         logger_set_status(DEBUG, true);

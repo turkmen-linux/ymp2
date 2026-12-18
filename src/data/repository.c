@@ -98,20 +98,33 @@ static void repository_load_data(Repository *repo, const char *data, bool is_sou
 }
 
 visible Package *repository_get(Repository *repo, const char *name, bool is_source) {
-    if (repo == NULL) {
+    if (repo == NULL || name == NULL) {
         return NULL;
     }
+    Package *best = NULL;
     for (size_t i = 0; i < repo->package_count; i++) {
-        if (repo->packages[i]->is_source != is_source) {
+        Package *pkg = repo->packages[i];
+        if (pkg->is_source != is_source) {
             continue;
         }
-        if (strcmp(repo->packages[i]->name, name) == 0) {
-            debug("Found package: %s\n", name);
-            return repo->packages[i];
+        if (pkg->name == NULL || strcmp(pkg->name, name) != 0) {
+            continue;
+        }
+        if (best == NULL) {
+            best = pkg;
+            continue;
+        }
+        int cmp = package_version_compare(pkg->version, best->version);
+        if (cmp > 0 || (cmp == 0 && pkg->release > best->release)) {
+            best = pkg;
         }
     }
-    debug("Not found package: %s\n", name);
-    return NULL;
+    if (best) {
+        debug("Found package: %s\n", name);
+    } else {
+        debug("Not found package: %s\n", name);
+    }
+    return best;
 }
 
 visible void repository_load_from_index(Repository *repo, const char *index) {

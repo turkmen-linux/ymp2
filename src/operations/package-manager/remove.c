@@ -90,7 +90,7 @@ static int remove_package(Package *pi) {
         while (line_len > 0 && line[line_len - 1] == '\n') {
             line[--line_len] = '\0';
         }
-        // calculate offset
+        // calculate offset of link path - target separator
         size_t offset = 0;
         while (line[offset] && line[offset] != ' ') {
             offset++;
@@ -98,9 +98,9 @@ static int remove_package(Package *pi) {
         if (line[offset] == '\0') {
             continue;
         }
+        line[offset] = '\0';
         // remove links
-        line[offset] = '/';
-        snprintf(tmp, sizeof(tmp), "%s%s", destdir, line + offset);
+        snprintf(tmp, sizeof(tmp), "%s/%s", destdir, line);
         info(_("Removing: %s\n"), tmp);
         if (!issymlink(tmp)) {
             continue;
@@ -157,10 +157,12 @@ static int remove_main(char **args) {
     for (size_t r = 0; args[r]; r++) {
         jobs *j = jobs_new();
         Package **pkgs = resolve_reverse_dependency(args[r]);
-        if (pkgs) {
+        if (pkgs && pkgs[0]) {
             for (size_t i = 0; pkgs[i]; i++) {
                 jobs_add(j, (callback) remove_package, (void *) pkgs[i], NULL);
             }
+        } else {
+            status = 1;
         }
         jobs_run(j);
         if (j->failed) {

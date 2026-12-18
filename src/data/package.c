@@ -1,8 +1,10 @@
 #include <config.h>
+#include <ctype.h>
 #include <libgen.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include <core/logger.h>
 #include <core/variable.h>
@@ -27,6 +29,123 @@ visible Package *package_new() {
     pkg->is_virtual = false;
 
     return pkg;
+}
+
+visible int package_version_compare(const char *a, const char *b) {
+    const char *x = a ? a : "";
+    const char *y = b ? b : "";
+    while (*x && *y) {
+        while (*x && !isalnum((unsigned char) *x)) {
+            x++;
+        }
+        while (*y && !isalnum((unsigned char) *y)) {
+            y++;
+        }
+        if (!*x || !*y) {
+            break;
+        }
+        bool x_digit = isdigit((unsigned char) *x);
+        bool y_digit = isdigit((unsigned char) *y);
+        if (x_digit && y_digit) {
+            const char *x_end = x;
+            while (isdigit((unsigned char) *x_end)) {
+                x_end++;
+            }
+            const char *y_end = y;
+            while (isdigit((unsigned char) *y_end)) {
+                y_end++;
+            }
+            const char *x_sig = x;
+            while (x_sig < x_end && *x_sig == '0') {
+                x_sig++;
+            }
+            const char *y_sig = y;
+            while (y_sig < y_end && *y_sig == '0') {
+                y_sig++;
+            }
+            size_t x_len = (size_t) (x_end - x_sig);
+            size_t y_len = (size_t) (y_end - y_sig);
+            if (x_len != y_len) {
+                return x_len < y_len ? -1 : 1;
+            }
+            int cmp = strncmp(x_sig, y_sig, x_len);
+            if (cmp != 0) {
+                return cmp < 0 ? -1 : 1;
+            }
+            x = x_end;
+            y = y_end;
+        } else if (!x_digit && !y_digit) {
+            const char *x_end = x;
+            while (isalpha((unsigned char) *x_end)) {
+                x_end++;
+            }
+            const char *y_end = y;
+            while (isalpha((unsigned char) *y_end)) {
+                y_end++;
+            }
+            size_t x_len = (size_t) (x_end - x);
+            size_t y_len = (size_t) (y_end - y);
+            size_t common = x_len < y_len ? x_len : y_len;
+            int cmp = strncasecmp(x, y, common);
+            if (cmp != 0) {
+                return cmp < 0 ? -1 : 1;
+            }
+            if (x_len != y_len) {
+                return x_len < y_len ? -1 : 1;
+            }
+            x = x_end;
+            y = y_end;
+        } else {
+            return x_digit ? 1 : -1;
+        }
+    }
+    if (!*x && !*y) {
+        return 0;
+    }
+    if (!*x) {
+        while (*y) {
+            while (*y && !isalnum((unsigned char) *y)) {
+                y++;
+            }
+            if (!*y) {
+                break;
+            }
+            if (isalpha((unsigned char) *y)) {
+                return 1;
+            }
+            while (*y == '0') {
+                y++;
+            }
+            if (isdigit((unsigned char) *y)) {
+                return -1;
+            }
+            while (isdigit((unsigned char) *y)) {
+                y++;
+            }
+        }
+        return 0;
+    }
+    while (*x) {
+        while (*x && !isalnum((unsigned char) *x)) {
+            x++;
+        }
+        if (!*x) {
+            break;
+        }
+        if (isalpha((unsigned char) *x)) {
+            return -1;
+        }
+        while (*x == '0') {
+            x++;
+        }
+        if (isdigit((unsigned char) *x)) {
+            return 1;
+        }
+        while (isdigit((unsigned char) *x)) {
+            x++;
+        }
+    }
+    return 0;
 }
 
 visible void package_unref(Package *pkg) {
@@ -283,7 +402,7 @@ visible bool package_extract(Package *pkg) {
     info(_("Extracting package: %s\n"), pkg->name);
 
     char *unsafe = yaml_get_value(pkg->metadata, "unsafe");
-    bool is_unsafe = unsafe && strlen(unsafe) > 0;
+    bool is_unsafe = unsafe && strcmp(unsafe, "true") == 0;
     free(unsafe);
     if (is_unsafe) {
         warning(_("Package %s is marked as unsafe.\n"), pkg->name);
@@ -315,12 +434,20 @@ visible bool package_extract(Package *pkg) {
             free(links_dir);
             return false;
         }
+        if (isdir(cache)) {
+            remove_all(cache);
+        }
+        create_dir(cache);
         archive_set_target(pkg->archive, cache);
         archive_extract_all(pkg->archive);
         // Build source package
         char *build = build_binary_from_path(cache);
         free(cache);
         if (build) {
+            create_dir(rootfs);
+            create_dir(metadata_dir);
+            create_dir(files_dir);
+            create_dir(links_dir);
             bool ok = package_import_from_build(pkg, build);
             free((void *) build);
             free(rootfs);
@@ -340,6 +467,9 @@ visible bool package_extract(Package *pkg) {
 
     // Build a temporary directory path for extraction
     char *tmpdir = build_string("%s/../tmp/%s", rootfs, pkg->name);
+    if (isdir(tmpdir)) {
+        remove_all(tmpdir);
+    }
 
     // Create necessary directories for the extraction process
     create_dir(rootfs);
@@ -366,6 +496,7 @@ visible bool package_extract(Package *pkg) {
     }
 
     // Loop through the files in the temporary directory
+    bool found_data = false;
     while (files[i]) {
         // Build the full path for the data file
         char *file = build_string("%s/%s", tmpdir, files[i]);
@@ -438,10 +569,29 @@ visible bool package_extract(Package *pkg) {
             free(hash);
             free(yaml_hash);
             archive_unref(data);
+            found_data = true;
+            free(file);
             break;  // Exit the loop after processing the data file
         }
         free(file);
         i++;  // Move to the next file
+    }
+
+    if (!found_data) {
+        char *msg = build_string(_("Package data archive not found: %s\n"), tmpdir);
+        warning("%s", msg);
+        error_add(msg);
+        free(msg);
+        for (size_t k = 0; files[k]; k++) {
+            free(files[k]);
+        }
+        free(files);
+        free(tmpdir);
+        free(rootfs);
+        free(metadata_dir);
+        free(files_dir);
+        free(links_dir);
+        return false;
     }
 
     for (size_t k = 0; files[k]; k++) {
@@ -564,8 +714,16 @@ visible bool package_is_installed(Package *pkg) {
             return false;
         }
         package_load_from_metadata(pi, data, false);  // load virtual installed package
-        debug("%s %d == %d\n", pkg->name, pi->release, pkg->release);
-        is_package = (pi->release == pkg->release);  // check installed release and package release are same
+        debug("%s %s %d == %s %d\n", pkg->name,
+              pi->version ? pi->version : "", pi->release,
+              pkg->version ? pkg->version : "", pkg->release);
+        if (!pkg->version || strlen(pkg->version) == 0) {
+            /* Synthetic package with only a name: report installed if present. */
+            is_package = true;
+        } else {
+            is_package = (pi->version && strcmp(pi->version, pkg->version) == 0 &&
+                          pi->release == pkg->release);
+        }
         // cleanup
         package_unref(pi);
         free(ymp_data);

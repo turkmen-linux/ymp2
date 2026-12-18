@@ -54,6 +54,9 @@ static int file_search(const char *arg) {
     snprintf(filesdir, sizeof(filesdir), "%s/%s/files", destdir, STORAGE);
     int status = 1;
     char **files = listdir(filesdir);
+    if (!files) {
+        return status;
+    }
     for (size_t i = 0; files[i]; i++) {
         char file[strlen(filesdir) + strlen(files[i]) + 2];
         snprintf(file, sizeof(file), "%s/%s", filesdir, files[i]);
@@ -64,8 +67,8 @@ static int file_search(const char *arg) {
         }
         char **lines = split(data, "\n");
         for (size_t j = 0; lines[j]; j++) {
-            if (strlen(lines[j]) > 40 && strstr(lines[j] + 40, arg)) {
-                print("%s %s\n", files[i], lines[j] + 40);
+            if (strlen(lines[j]) > 41 && strstr(lines[j] + 41, arg)) {
+                print("%s %s\n", files[i], lines[j] + 41);
                 status = 0;
             }
             free(lines[j]);
@@ -79,6 +82,13 @@ static int file_search(const char *arg) {
 }
 
 static int search_main(char **args) {
+    if (get_bool("file")) {
+        int ret = 0;
+        for (size_t i = 0; args[i]; i++) {
+            ret += file_search(args[i]);
+        }
+        return ret > 0 ? 1 : 0;
+    }
     // Begin resolve
     Repository **repos = resolve_begin();
     if (repos == NULL) {
@@ -86,11 +96,7 @@ static int search_main(char **args) {
     }
     int ret = 0;
     for (size_t i = 0; args[i]; i++) {
-        if (get_bool("file")) {
-            ret += file_search(args[i]);
-        } else {
-            ret += search_package(args[i], repos);
-        }
+        ret += search_package(args[i], repos);
     }
     // Cleanup memory
     resolve_end(repos);

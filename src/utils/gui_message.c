@@ -1,6 +1,7 @@
 #include <ncurses.h>
 #include <string.h>
 
+#include <core/logger.h>
 #include <core/ymp.h>
 #include <utils/gui.h>
 
@@ -86,7 +87,15 @@ void gui_message_draw() {
 }
 
 visible void gui_msg(const char *title, const char *msg, msg_type_t type) {
-    gui_init();
+    if (!gui_init()) {
+        if (title) {
+            print("%s\n", title);
+        }
+        if (msg) {
+            print("%s\n", msg);
+        }
+        return;
+    }
     saved_title = (char *) title;
     saved_msg = (char *) msg;
     saved_msg_type = type;

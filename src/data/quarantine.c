@@ -8,6 +8,7 @@
 #include <core/ymp.h>
 #include <data/quarantine.h>
 #include <sys/stat.h>
+#include <utils/error.h>
 #include <utils/file.h>
 #include <utils/hash.h>
 #include <utils/jobs.h>
@@ -48,9 +49,11 @@ static int quarantine_validate_metadata(const char *name) {
         return status;
     }
     // check package is unsafe
-    char *unsafe = yaml_get_value(data, "unsafe");
+    char *unsafe = area_data ? yaml_get_value(area_data, "unsafe") : NULL;
     if (unsafe && strcmp(unsafe, "true") == 0) {
         if (strcmp(get_value("allow-unsafe"), "true") != 0) {
+            warning(_("Package %s is marked as unsafe.\n"), name);
+            error_add(_("Package is marked as unsafe.\n"));
             status = 1;
         }
     }
@@ -203,7 +206,7 @@ static int quarantine_validate_links(const char *name) {
         ssize_t rc = readlink(actual_link, link_target, sizeof(link_target) - 1);
         if (rc < 0) {
             warning(_("Error reading symlink: %s\n"), actual_link);
-            perror(link_target);
+            perror("readlink");
             status = 1;
             goto free_quarantine_validate_links;
         }
@@ -214,9 +217,9 @@ static int quarantine_validate_links(const char *name) {
         link_target[rc] = '\0';
         debug("Validate link: %s => %s %s\n", line, link_target, line + offset + 1);
         // check links are same
-        status = strcmp(link_target, line + offset + 1);
-        if (status) {
+        if (strcmp(link_target, line + offset + 1) != 0) {
             warning(_("Link check failed: %s\n"), actual_link);
+            status = 1;
             goto free_quarantine_validate_links;
         }
         // check link is absolute path
@@ -286,10 +289,6 @@ visible int quarantine_sync(const char *name) {
         create_dir(parent);
         // move file
         int stat = !move_file(source, target);
-        // set permission
-        if (chmod(target, 0755)) {
-            stat += 1;
-        }
         if (geteuid() == 0 && chown(target, 0, 0)) {
             stat += 1;
         }
@@ -498,6 +497,7 @@ visible bool quarantine_validate() {
     char **left = array_get(leftover, &len);
     char target[PATH_MAX];
     for (size_t i = 0; i < len; i++) {
+        left[i][strcspn(left[i], "\n")] = '\0';
         snprintf(target, sizeof(target), "%s/%s", destdir, left[i]);
         unlink(target);
         free(left[i]);

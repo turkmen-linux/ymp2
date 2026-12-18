@@ -5,8 +5,9 @@
 #include <utils/color.h>
 static int print(void **args) {
     size_t i = 0;
-    for (i = 0; args[i]; i++) {
-        printf("%s ", (char *) args[i]);
+    for (i = 0; args && args[i]; i++) {
+        printf("%s", i > 0 ? " " : "");
+        printf("%s", (char *) args[i]);
     }
     if (i > 0) {
         printf("\n");

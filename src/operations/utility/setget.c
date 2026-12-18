@@ -11,7 +11,7 @@ static int set_fn(char **args) {
     return 0;
 }
 static int get_fn(char **args) {
-    if (!args[0]) {
+    if (!args || !args[0]) {
         char **names = variable_get_names(global->variables);
         if (names) {
             for (size_t i = 0; names[i]; i++) {

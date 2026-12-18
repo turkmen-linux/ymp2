@@ -26,23 +26,25 @@ int main(int argc, char **argv) {
     OperationManager *manager = operation_manager_new();
 
     // operation 1
-    Operation op;
+    Operation op = { 0 };
     op.name = "foo";
     op.alias = NULL;
+    op.description = "sample foo";
     op.min_args = 1;
     op.call = (callback) my_print;
     operation_register(manager, op);
 
     // operation 2 (will generate an error)
-    Operation op2;
+    Operation op2 = { 0 };
     op2.name = "bar";
     op2.alias = NULL;
+    op2.description = "sample bar";
     op2.min_args = 1;
     op2.call = (callback) gen_err;
     operation_register(manager, op2);
 
     // error handler
-    Operation op3;
+    Operation op3 = { 0 };
     op3.alias = NULL;
     op3.min_args = 0;
     op3.call = (callback) err_handler;

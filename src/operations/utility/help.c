@@ -28,18 +28,16 @@ static void help_print(Operation op) {
 
 static int help_op(char *name) {
     OperationManager *manager = global->manager;
-    for (size_t i = 0; i < manager->length; i++) {
-        Operation op = manager->operations[i];
-        if (iseq(name, op.name)) {
-            help_print(op);
-        }
+    Operation op = get_operation_by_name(manager, name);
+    if (op.call != NULL) {
+        help_print(op);
     }
     return 0;
 }
 
 static int help_main(char **args) {
     int cnt = 0;
-    for (size_t i = 0; args[i]; i++) {
+    for (size_t i = 0; args && args[i]; i++) {
         help_op(args[i]);
         cnt++;
     }

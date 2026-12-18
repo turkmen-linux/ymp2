@@ -358,6 +358,8 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
     // Close the files
     close(source);
     close(dest);
+    // Preserve the source file permissions.
+    chmod(destFile, statbuf.st_mode & 07777);
     return true;
 }
 
