@@ -56,7 +56,7 @@ if get_option('library')
     executable('ymp-cli', ['src/core/cli.c']+start, c_args: ['-Dymp_main=main'], link_with: libymp, link_args: l_args, install: true)
     # Install public headers, keeping the include/ subdirectory structure
     foreach header : run_command('find', 'include', '-type', 'f', '-name', '*.h', check: true).stdout().strip().split('\n')
-        install_data(header, install_dir: get_option('includedir') / header.split('/')[1])
+        install_data(header, install_dir: get_option('includedir') / 'ymp' / header.split('/')[1])
     endforeach
     install_data('include/ymp.vapi', install_dir: get_option('prefix') / 'share/vala/vapi')
 else

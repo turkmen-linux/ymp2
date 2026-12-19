@@ -1,6 +1,6 @@
 prefix=@PREFIX@
 libdir=@LIBDIR@
-includedir=@PREFIX@/include
+includedir=@PREFIX@/include/ymp
 
 Name: Ymp
 Description: Package manager for Turkish
