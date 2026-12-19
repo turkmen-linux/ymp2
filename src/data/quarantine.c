@@ -482,7 +482,7 @@ visible bool quarantine_validate() {
         // Run the jobs and check for failures
         jobs_run(j);
         status = j->failed;  // Capture the failure status
-        jobs_unref(j);            // Unreference the job queue
+        jobs_unref(j);       // Unreference the job queue
     }
 
     // create leftover array

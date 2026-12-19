@@ -1353,7 +1353,7 @@ visible char *create_package(const char *path) {
 
     // If the "source" area exists in the metadata, create a package
     if (yaml_has_area(metadata, "source")) {
-        Archive *a = archive_new();         // Create a new archive object
+        Archive *a = archive_new();  // Create a new archive object
         if (!a) {
             free(metadata);
             free(metadata_file);

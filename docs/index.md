@@ -30,7 +30,7 @@ first argument, and `ympsh` with no arguments starts the interactive shell.
 - **src/operations**:
   - **package-manager**: `bootstrap`, `build`, `clean`, `info`, `install`,
     `key`, `list`, `remove`, `repo`, `search`, `template`
-  - **utility**: `compress`, `dialog`, `exec`, `file`,
+  - **utility**: `dialog`, `exec`, `file`,
     `help`, `kill`, `print`, `revdep-rebuild`, `set`/`get`/`eq`, `shell`,
     `sysconf`, `yamlget`
 
@@ -45,7 +45,7 @@ first argument, and `ympsh` with no arguments starts the interactive shell.
   `utils`) and the Vala binding `ymp.vapi`.
 
 - **plugin**: Dynamically loaded operations: `brainfuck`, `code-runner`,
-  `debian`, `extract`, `fetch`, `hello`, `httpd` and `sandbox`.
+  `compress`, `debian`, `extract`, `fetch`, `hello`, `httpd` and `sandbox`.
 
 - **data**: Runtime resources embedded into the binaries or installed with
   the package, including `ympbuild-header.sh`, `debian-names.yaml`, helper

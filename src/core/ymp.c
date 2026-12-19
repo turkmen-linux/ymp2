@@ -1,5 +1,5 @@
-#include <dlfcn.h>
 #include <ctype.h>
+#include <dlfcn.h>
 #include <locale.h>
 #include <signal.h>
 #include <stdio.h>

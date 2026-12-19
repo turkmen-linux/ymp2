@@ -2,14 +2,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include <core/logger.h>
 #include <core/ymp.h>
+#include <sys/stat.h>
 #include <utils/archive.h>
 #include <utils/error.h>
 #include <utils/file.h>
 #include <utils/string.h>
+
+static VariableManager *vars;
 
 static int name_compare(const void *a, const void *b) {
     const char *sa = *(const char *const *) a;
@@ -87,12 +89,12 @@ static int compress_main(char **args) {
         error_add(_("Output archive is not specified.\n"));
         return 1;
     }
-    const char *type = normalize_type(get_value("type"));
+    const char *type = normalize_type(variable_get_value(vars, "type"));
     if (!type) {
         error_add(_("Unsupported archive format.\n"));
         return 1;
     }
-    const char *algorithm = normalize_algorithm(get_value("algorithm"));
+    const char *algorithm = normalize_algorithm(variable_get_value(vars, "algorithm"));
     if (!algorithm) {
         error_add(_("Unsupported compression algorithm.\n"));
         return 1;
@@ -118,7 +120,8 @@ static int compress_main(char **args) {
     return status ? 0 : 1;
 }
 
-void compress_init(OperationManager *manager) {
+visible void plugin_init(Ymp *ymp) {
+    vars = ymp->variables;
     Operation op;
     memset(&op, 0, sizeof(op));
     op.name = "compress";
@@ -130,5 +133,5 @@ void compress_init(OperationManager *manager) {
     help_add_parameter(op.help, "--type", _("archive format"));
     help_add_string(op.help, _("OUTPUT [FILE...] : output archive and entries"));
     op.call = (callback) compress_main;
-    operation_register(manager, op);
+    operation_register(ymp->manager, op);
 }

@@ -10,8 +10,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -19,6 +17,8 @@
 #include <core/operations.h>
 #include <core/variable.h>
 #include <core/ymp.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <utils/array.h>
 #include <utils/environment.h>
 #include <utils/error.h>
