@@ -1,6 +1,6 @@
 # bash completion for ymp
 _ymp_operations() {
-    command ymp help --no-color 2>/dev/null | awk -F' : ' '/ : / { gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1 }'
+    command ymp-cli help --no-color 2>/dev/null | awk -F' : ' '/ : / { gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1 }'
 }
 
 _ymp_complete() {
@@ -17,12 +17,12 @@ _ymp_complete() {
     case "${COMP_WORDS[1]}" in
         install)
             if [[ "${prev}" == "install" ]]; then
-                COMPREPLY=( $(compgen -W "$(command ymp list --available --no-color 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "::") { print $(i-1); break }}')" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "$(command ymp-cli list --available --no-color 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "::") { print $(i-1); break }}')" -- "${cur}") )
             fi
             ;;
         remove)
             if [[ "${prev}" == "remove" ]]; then
-                COMPREPLY=( $(compgen -W "$(command ymp list --installed --no-color 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "::") { print $(i-1); break }}')" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "$(command ymp-cli list --installed --no-color 2>/dev/null | awk '{for (i=1; i<=NF; i++) if ($i == "::") { print $(i-1); break }}')" -- "${cur}") )
             fi
             ;;
     esac
@@ -35,9 +35,9 @@ _ymp_complete() {
         esac
     done
     if [[ -n "${op}" ]]; then
-        opts=$(command ymp "${op}" --help --no-color 2>/dev/null | sed -n 's/^  \(--[a-zA-Z0-9:_-]*\).*/\1/p')
+        opts=$(command ymp-cli "${op}" --help --no-color 2>/dev/null | sed -n 's/^  \(--[a-zA-Z0-9:_-]*\).*/\1/p')
         COMPREPLY+=( $(compgen -W "${opts}" -- "${cur}") )
     fi
 }
 
-complete -F _ymp_complete ymp ymp-cli ympsh
+complete -F _ymp_complete ymp-cli

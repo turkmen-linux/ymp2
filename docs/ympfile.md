@@ -25,8 +25,7 @@ example_1.0_1_x86_64.ymp
 - `links` — symlink list and targets.
 - `data.tar.gz` — tar+gzip payload rooted at the filesystem root (`/`).
   With `--compress=xz` the payload is `data.tar.xz`; with `--compress=none`
-  it is an uncompressed `data.tar`. Legacy ymp1-built packages may also
-  include `icon.svg`.
+  it is an uncompressed `data.tar`.
 
 When installing, the package archive is extracted into a temporary area,
 the payload (`data.tar*`) is verified against `archive-hash`, and its
@@ -83,8 +82,7 @@ Fields:
   extraction and `--allow-unsafe` during quarantine validation.
 - `archive-hash` — SHA-1 hash of the payload archive, checked during
   extraction.
-- `archive-size` — payload size recorded by legacy ymp1-compatible builds
-  (optional).
+- `archive-size` — payload size (optional).
 
 ### Source package metadata
 
@@ -114,9 +112,7 @@ ymp:
 ```
 
 `use-flags` lists both `uses` and `uses_extra` flags; each `<flag>-depends`
-section lists dependencies associated with that flag. Legacy ymp1-compatible
-builds record source entries under `archive` instead of `source`; both forms
-are accepted by the package code.
+section lists dependencies associated with that flag.
 
 ## `files` Manifest
 
@@ -184,8 +180,7 @@ index:
   as a fallback.
 - `index.date` is the generation timestamp.
 - Each `package`/`source` section contains package metadata plus `uri`,
-  `md5sum`, `sha256sum` and `size`. During downloads, legacy `md5`/`sha256`
-  key names are also accepted when `md5sum`/`sha256sum` are absent. The
+  `md5sum`, `sha256sum` and `size`. The
   `uri` is joined to the repository URI by replacing `$uri` in the
   repository source URI with that value, or appending the relative path
   when the source URI has no `$uri` placeholder.

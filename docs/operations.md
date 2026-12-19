@@ -1,20 +1,17 @@
 # Operations Reference
 
-The command-line executable is `ymp-cli`. Compatibility symlinks named
-`ymp` and `ympsh` are installed in the same directory. The general form is:
+The command-line executable is `ymp-cli`. The general form is:
 
 ```shell
 ymp-cli [GLOBAL OPTIONS] OPERATION [OPERATION OPTIONS] [ARGS...]
 ```
 
-When invoked as `ympsh` with no arguments, the interactive ympsh shell is
-started. If the first argument is an existing file, it is executed as an
-ympsh script instead of being treated as an operation name:
+If the first argument is an existing file, it is executed as an ympsh script
+instead of being treated as an operation name:
 
 ```shell
 ymp-cli script.ympsh
 ymp-cli shell script.ympsh
-ympsh script.ympsh
 ```
 
 Global options are any `--name=value` or `--name` options described in
@@ -458,28 +455,6 @@ Aliases: `gg`, `ğ`.
 
 Scans `/proc` and sends `SIGTERM` to other processes named `ymp`, `ymp-cli`
 or `ympsh`, skipping PID 1, the current process and its parent.
-
-## Compatibility Commands and Helpers
-
-The meson install also provides ymp1-compatible command names and helper
-scripts:
-
-- `ymp` and `ympsh` symlinks to `ymp-cli`.
-- `ympstrap TARGET [PACKAGES...]` — root bootstrap script. It resolves
-  `TARGET`, downloads the repository index/signature and base packages
-  plus the ymp runtime dependencies using `wget`, `gpg`, `unzip` and
-  `tar`, runs the sysconf hooks, mounts `/proc`, `/dev` and `/sys` inside
-  `TARGET`, then runs `ymp repo --update`, `ymp it` for the base
-  packages, dependencies and requested `PACKAGES`, and `ymp clean` in the
-  target before unmounting. `REPO` defaults to the Turkman binary
-  repository raw mirror.
-- `gcc-ymp` and `g++-ymp` — compiler wrappers using the installed
-  `start-$(uname -m).o` and `-nostdlib -lc -fno-plt`; `-c`, `-static` and
-  `-nostdlib` invocations pass straight through to the real compiler.
-- `git-ymp DIFF-REF [ymp build options]` — builds `ympbuild` files changed
-  in `git diff DIFF-REF`.
-- Bash completion for `ymp`, `ymp-cli` and `ympsh`, plus the archive extract
-  desktop entry and the Vala binding (see [libymp.md](libymp.md)).
 
 ## Plugin Operations
 

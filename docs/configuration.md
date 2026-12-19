@@ -1,54 +1,8 @@
 # Configuration and Runtime Variables
 
-ymp2 stores variables in memory for the lifetime of a process. Values are
-loaded in this order:
-
-1. Compiled defaults initialized by `ymp_init()`.
-2. Persistent configuration from `/etc/ymp.yaml`.
-3. Generic command-line options or `set` calls in ympsh scripts, which
-   override defaults and configuration-file values.
-
-## Persistent Configuration (`/etc/ymp.yaml`)
-
-If `/etc/ymp.yaml` exists, `ymp_init()` loads a small, ymp1-compatible
-subset of it. When `DESTDIR` is already set to a non-`/` root before
-configuration loading and `${DESTDIR}/etc/ymp.yaml` exists, that file is
-used instead. The parser accepts two-level YAML with the top-level sections
-`ymp` and `build`, optional quotes around values, full-line `#` comments and
-trailing ` #` comments.
-
-Example:
-
-```yaml
-ymp:
-  use: "foo -bar"
-  no-emerge: true
-  compress: xz
-  verbose: true
-build:
-  directory: /var/tmp/ymp-build
-  jobs: 8
-  cc: clang
-  cflags: "-O2 -g"
-  ldflags: "-Wl,--as-needed"
-```
-
-The following keys are recognized:
-
-| Section | Key | Effect |
-|---|---|---|
-| `ymp` | `use` | Sets `build:use` unless the value is empty or `all` |
-| `ymp` | `allow-oem`, `unblock`, `useragent`, `compress`, `no-emerge`, `debug`, `verbose` | Stored as runtime variables |
-| `build` | `directory` | Sets `BUILD_DIR`, appending `/` when missing |
-| `build` | `jobs` | Sets `build:jobs` |
-| `build` | `cc`, `cxx`, `cflags`, `cxxflags`, `ldflags` | Sets the corresponding `build:*` compiler variables |
-| `build` | `target` | Sets `build:target` |
-| `build` | `debug` | Sets `build:debug` |
-
-In the legacy `ymp1_*` configuration API, the file may also contain other
-sections and a `package.use` section keyed by package name. The legacy
-builder reads `package.use`, `ymp.use`, the `use` variable and the `USE`
-environment variable (in that priority order) when selecting use flags.
+ymp2 stores configuration in memory for the lifetime of a process. Variables
+are set with generic command-line options, or from ympsh scripts with the
+`set` operation, and can be inspected with `get`.
 
 ## Generic Command-Line Options
 
@@ -96,7 +50,6 @@ Logger output is configured when `ymp_run()` starts:
 ## Environment
 
 - `DEBUG` — when set, ymp enables the `debug` variable and debug logging.
-- `USE` — fallback use-flag list for the legacy ymp1 builder.
 - `PATH` — used when resolving external programs and inside build
   environments.
 - `HOME` — used for build environments and template email/maintainer
@@ -139,17 +92,13 @@ Commonly used variables include:
 | `no-source`, `no-binary`, `no-build`, `no-package` | `build` | Skip build stages |
 | `ignore-gpg` | `repo`, `verify_file` | Skip repository signature verification |
 | `unsafe`, `allow-unsafe` | build, package extraction, quarantine | Allow packages marked `unsafe: true` |
-| `compress` | build, legacy builder | Payload compression: `gzip`/`gz`, `xz` or `none` |
+| `compress` | build | Payload compression: `gzip`/`gz`, `xz` or `none` |
 | `name` | `repo`, `key`, `template` | Repository, key or template package name |
 | `mirror` | `bootstrap`, `repo`, `debian` | Repository or Debian mirror URI |
 | `target` | `extract`, `fetch`, `repo --mirror`, `debian` | Target directory |
 | `type`, `algorithm` | `compress`, `template` | Archive type/compression algorithm or template build type |
 | `build:use` | build | Space-separated use flags (see below) |
 | `build:token` | build header | Value substituted for `@APIKEY@` |
-| `build:jobs` | legacy build header | Jobs value substituted for `@jobs@` (defaults to `nproc`) |
-| `build:target` | legacy build header | Target value substituted for `@BUILD_TARGET@` |
-| `build:debug` | legacy config | Retained build debug setting |
-| `buildtypes` | legacy build header | Array of build types to run each function for |
 | `repicent` | `repo --index` | GPG recipient used to sign the repository index |
 | `without-files`, `without-metadata` | `remove` | Keep files or database records during removal |
 | `copy`, `move`, `remove`, `extract` | `file` | Select the file operation |
@@ -158,10 +107,7 @@ Commonly used variables include:
 Use flags are read from `build:use` during a build. For example,
 `--build:use="foo bar"` enables the listed flags. If `build:use` is empty,
 all flags declared in `uses` are enabled; including `extra` expands the
-package's `uses_extra` flags. Configuring `ymp.use: all` in `/etc/ymp.yaml`
-is ignored because enabling all regular `uses` flags is already the default.
-The legacy ymp1 builder also accepts `use` and `USE` as fallbacks and
-supports `<flag>_depends` dependency propagation.
+package's `uses_extra` flags.
 
 ## Storage Layout
 
@@ -192,12 +138,10 @@ fields are present.
 ## Build Directories
 
 `BUILD_DIR` defaults to `/tmp/ymp-build/` and can be changed with
-`--builddir`, `--build:directory`, or `build.directory` in
-`/etc/ymp.yaml`:
+`--builddir` or `--build:directory`:
 
 ```text
 /tmp/ymp-build/
-  .cache/                    cached git/HTTP build sources
   cache/<name>-<version>/    source cache for a package build
   <md5-of-ympbuild>/         isolated working directory for a build
     output/                  packaging root (DESTDIR/installdir)
@@ -206,7 +150,6 @@ fields are present.
     links                    generated symlink manifest
     data.tar.gz              generated binary payload (or data.tar.xz/data.tar)
     package.zip              generated .ymp archive
-    source.zip               generated source .ymp archive (legacy builder)
 ```
 
 `ymp-cli clean` removes the package cache, repository index cache, the

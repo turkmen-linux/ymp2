@@ -5,5 +5,5 @@ includedir=@PREFIX@/include
 Name: Ymp
 Description: Package manager for Turkish
 Version: @VERSION@
-Cflags: -I${includedir} -I${includedir}/ymp -Dvisible=__attribute__((visibility("default")))
+Cflags: -I${includedir} -Dvisible=__attribute__((visibility("default")))
 Libs: -L${libdir} -lymp

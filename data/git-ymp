@@ -1,7 +1,0 @@
-#!/bin/sh
-arg="$1"
-shift
-git diff "$arg" | grep "^+++ b/" | grep ympbuild | sort |\
-    sed "s/[a-z]*$//g;s/+++ b\///g" | while read -r line; do
-    ymp build "$@" "$line"
-done

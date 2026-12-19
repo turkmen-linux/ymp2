@@ -2,8 +2,7 @@
 
 `libymp` is the shared library behind `ymp-cli`. The Meson `library`
 option (enabled by default) builds and installs `libymp`, installs the
-public headers from `include/` (including the legacy ymp1-compatible
-headers under `${includedir}/ymp/`), installs the Vala binding under
+public headers from `include/`, installs the Vala binding under
 `${prefix}/share/vala/vapi/`, and generates the `ymp.pc` pkg-config file.
 
 ## Prerequisites
@@ -46,10 +45,7 @@ generated build data directory (for example
 `PKG_CONFIG_PATH=build/data pkg-config --cflags --libs ymp`).
 
 The pkg-config file defines `-Dvisible=__attribute__((visibility("default")))`
-for shared-library API declarations and links with `-lymp`. Its include
-flags contain both `-I${includedir}` and `-I${includedir}/ymp`, so programs
-can use either the native headers (`<core/ymp.h>`) or the ymp1-compatible
-headers (`<ymp/ymp.h>` or `<ymp.h>`) with the same pkg-config invocation.
+for shared-library API declarations and links with `-lymp`.
 
 ## API Overview
 
@@ -93,42 +89,6 @@ Additional public utility APIs include:
 Headers are organized under `core/`, `data/` and `utils/`. Examples for the
 library, package/build data structures and utility helpers are in
 `examples/`.
-
-## Legacy ymp1 Source Compatibility
-
-Source-level compatibility with ymp1 is installed under
-`${includedir}/ymp/`:
-
-- `ymp/ymp.h` — ymp1 object declarations and API compatibility layer
-- `ymp/value.h`, `ymp/array.h`, `ymp/error.h`, `ymp/logger.h`,
-  `ymp/jobs.h`, `ymp/archive_extract.h` — ymp1 utility headers
-- `ymp/compat_types.h` — GLib and fallback type support
-
-Existing ymp1 C sources can include `<ymp/ymp.h>` (or `<ymp.h>` via the
-pkg-config include path). The headers provide macro mappings for the old
-unprefixed names (`ymp_init`, `get_value`, `package_new`, `array_add`,
-`readfile`, `yamlfile_load`, `builder_build_single`, and so on) to exported
-`ymp1_*` wrapper symbols in `libymp.so`. These wrappers are exported from
-the hidden-visibility library explicitly and implement ymp1 semantics for
-configuration, repositories, packages, ympbuild/builder operations, YAML
-reading, arrays, jobs, archive extraction, process/file/hash helpers and
-related utility APIs.
-
-This is a source-compatibility layer, not a binary ABI replacement: ymp1
-and ymp2 have colliding incompatible signatures for several names, so
-existing ymp1 programs must be recompiled against the installed headers and
-`pkg-config` flags. Native ymp2 API headers remain `<core/...>`,
-`<data/...>` and `<utils/...>`.
-
-The legacy headers use system GLib when both `<glib.h>` and
-`<glib-object.h>` are available (`__has_include` detection). If GLib is not
-installed, `ymp/compat_types.h` supplies minimal fallback typedefs and
-GObject-style macros, so `libymp` and the compatibility headers do not
-require GLib as a build or link dependency. The legacy builder follows the
-upstream ymp1 ympbuild/YAML/index behavior and normalizes the build
-directory as the join of `DESTDIR` and `BUILD_DIR`; see
-[ympbuild.md](ympbuild.md#legacy-ymp1-builder-compatibility) for the
-supported build semantics.
 
 ## C++, Vala and Examples
 

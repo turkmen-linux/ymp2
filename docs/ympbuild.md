@@ -27,10 +27,6 @@ The native build flow is:
    package.
 4. If `--install` is set, install the built binary package.
 
-A source-level ymp1-compatible builder is also available through `libymp`;
-its additional ympbuild conventions are described in
-[Legacy ymp1 builder compatibility](#legacy-ymp1-builder-compatibility).
-
 ## Minimal ympbuild
 
 ```bash
@@ -242,9 +238,7 @@ ymp-cli build --build:use="foo bar" --output=./out ./package
 If `build:use` is empty, all flags in `uses` are enabled. Include `extra` to
 expand `uses_extra` as well. Selected flags are exposed to the build header
 as `use_<flag>=31`, and `<flag>_depends` entries are added to the generated
-binary package's `depends` list. In `/etc/ymp.yaml`, `ymp.use` maps to
-`build:use`; the special value `all` is ignored because enabling all
-regular `uses` flags is already the default.
+binary package's `depends` list.
 
 ## Generated Packages and Metadata
 
@@ -270,60 +264,3 @@ appended to the binary metadata for the payload archive, and the outer
 
 ELF binaries in the packaging output are stripped with `objcopy` unless
 `dontstrip` is non-empty. `.a` archives are skipped.
-
-## Legacy ymp1 builder compatibility
-
-The `libymp` source-compatibility layer implements the ymp1 builder API
-(`builder_build_single()`, `builder_build_package()`,
-`ympbuild_get_ympbuild_value()`, and related `ymp1_*` symbols) with ymp1
-semantics. It can be used by existing ymp1 C code compiled against
-`<ymp/ymp.h>`; see [libymp.md](libymp.md) for the header and symbol setup.
-
-Legacy builds evaluate the ympbuild file under Bash together with the
-ymp1-style compatibility header and source the package `ympbuild`.
-Notable differences from the native ymp2 builder:
-
-- The build directory is the normalized join of `DESTDIR` and `BUILD_DIR`
-  (`ymp1_get_build_dir()`), with per-package build directories named by the
-  MD5 of the `ympbuild` and source caches under `<build dir>/.cache/`.
-- The legacy header defines ymp1 variables such as `installdir`,
-  `INSTALL_ROOT`, `PREFIX`, `USER`, `HOME` and `jobs` (substituted from
-  `build:jobs`, defaulting to `nproc`; `build:api-key` falls back to
-  `build:token`), along with the compiler/build variables and helpers
-  `ymp_print_metadata`, `target`, `buildtype`, `use`, `use_opt`, `eapply`
-  and `meson`.
-- Source entries support `name::url` renaming, local files, HTTP(S) URLs,
-  and git sources (`git@...` or `.git` suffixes cloned into a bare cache
-  and materialized with a `.git` directory). `sha256sums` are checked
-  first; if absent, the builder warns and falls back to `md5sums`. `SKIP`
-  bypasses a hash check, and `noextract` disables automatic archive
-  extraction. If no `source` entries are defined, a warning is printed and
-  source fetching is skipped.
-- Use flags are selected in this priority order: `package.use` (keyed by
-  package name), the `use` variable, `ymp.use` in configuration, then the
-  `USE` environment variable. Selected flags and the host architecture are
-  declared as `use_<flag>=31`. Build functions run once per entry in
-  `buildtypes`, or once with `BUILDTYPE=main` when `buildtypes` is unset;
-  `--no-build` and `--no-package` skip their respective action groups.
-- Binary processing removes ymp1 garbage directories (`/var/lib/ymp`,
-  `/tmp`, `/run`, `/dev`, `/data`, `/home`) from the packaging output,
-  strips ELF files with `objcopy` and `strip` unless `dontstrip` is set
-  (skipping `.a` and `.o`), warns about ELF class mismatches under
-  `lib64`/`lib32`, removes `usr/share/info/dir` and `.pyc` files, and warns
-  about files in nonstandard directories such as `/usr/local` and `/share`.
-- Filesystem checks reject files in the packaging root, absolute symlink
-  targets and broken symlinks, warn about empty regular files, and can be
-  bypassed with `--unsafe` (which also marks generated metadata unsafe).
-- Source metadata uses the ymp1 `archive:` key for sources; binary metadata
-  records `arch`, `archive-hash` and `archive-size`. Source packages are
-  written as `<name>_<version>_<release>_source.ymp` and binary packages as
-  `<name>_<version>_<release>_<arch>.ymp`. The output directory comes from
-  the `output` variable, defaulting to the package source directory.
-  `--install` installs missing build dependencies using the `install`
-  operation.
-- Inputs may be a package directory, a `.ymp` archive, a local source
-  archive, an HTTP(S) URL, or a git URL. If no `ympbuild` exists but a
-  `PKGBUILD` is present, a ymp1-compatible wrapper is generated that maps
-  PKGBUILD fields (`pkgname`, `pkgver`, `pkgrel`, `pkgdesc`, and the
-  `archlinux`/`unsafe` groups) and provides `pkgdir`, `srcdir`, `msg`,
-  `msg2` and `arch-meson`.

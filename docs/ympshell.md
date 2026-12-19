@@ -7,13 +7,11 @@ argument to `ymp-cli`:
 ```shell
 ymp-cli shell script.ympsh
 ymp-cli script.ympsh
-ympsh script.ympsh
 ```
 
 `shell` accepts one or more files and stops when a script returns a non-zero
 status or a file cannot be read. With no arguments, `ymp-cli shell` starts
-the interactive shell. Invoking the installed `ympsh` compatibility symlink
-with no arguments also starts the interactive shell.
+the interactive shell.
 
 ## Interactive Shell
 
@@ -102,9 +100,8 @@ example, `if eq $x 1` calls `eq` with the expanded value and `1`.
 
 ## CLI Script Detection
 
-`ymp-cli` (and the `ymp`/`ympsh` symlinks) checks whether its first
-argument is an existing regular file. If so, it routes the arguments to the
-`shell` operation instead of treating the path as an operation name. The
-script's return status becomes the process exit status. With no arguments,
-`ympsh` starts the interactive shell, while `ymp-cli` prints a usage hint
-unless `--help` was given.
+`ymp-cli` checks whether its first argument is an existing regular file. If
+so, it routes the arguments to the `shell` operation instead of treating the
+path as an operation name. The script's return status becomes the process
+exit status. With no arguments, it prints a usage hint unless `--help` was
+given.
