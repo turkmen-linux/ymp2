@@ -152,10 +152,52 @@ static void list_directory(int client_fd, const char *dir_path, const char *serv
     closedir(dir);
 }
 
+// Check the peer address against a comma/space-separated --allow list; a
+// literal 0.0.0.0 entry (or *) allows every client.
+static bool client_allowed(int client_fd) {
+    const char *allow = variable_get_value(y->variables, "allow");
+    if (!allow || allow[0] == '\0') {
+        return true;
+    }
+    struct sockaddr_in peer;
+    socklen_t len = sizeof(peer);
+    if (getpeername(client_fd, (struct sockaddr *) &peer, &len) != 0) {
+        return false;
+    }
+    char ip[INET_ADDRSTRLEN];
+    if (!inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip))) {
+        return false;
+    }
+    if (strstr(allow, "0.0.0.0")) {
+        return true;
+    }
+    char *copy = strdup(allow);
+    if (!copy) {
+        return false;
+    }
+    bool allowed = false;
+    char *save = NULL;
+    for (char *token = strtok_r(copy, ", ;", &save); token;
+         token = strtok_r(NULL, ", ;", &save)) {
+        if (strcmp(token, ip) == 0 || strcmp(token, "*") == 0) {
+            allowed = true;
+            break;
+        }
+    }
+    free(copy);
+    return allowed;
+}
+
 static void *handle_client(void *arg) {
     const char *serve = variable_get_value(y->variables, "source");
     int client_fd = *(int *) arg;
     free(arg);
+    if (!client_allowed(client_fd)) {
+        const char *denied = "HTTP/1.1 403 Forbidden\n\n";
+        (void) write(client_fd, denied, strlen(denied));
+        close(client_fd);
+        return NULL;
+    }
     char buffer[1024];
     memset(buffer, 0, sizeof(buffer));
     // Read the request from the client
@@ -340,6 +382,7 @@ visible void plugin_init(Ymp *ymp) {
     help_add_parameter(op.help, "--address", _("serve listen address. (default 127.0.0.1)"));
     help_add_parameter(op.help, "--source", _("serve directory. (default /)"));
     help_add_parameter(op.help, "--port", _("server tcp port (default 8000)"));
+    help_add_parameter(op.help, "--allow", _("allowed clients (0.0.0.0 for allow everyone)"));
     op.min_args = 0;
     operation_register(y->manager, op);
 }

@@ -116,7 +116,19 @@ static int check_build_dependencies(const char *path) {
 
     if (status == 0) {
         array *flags = array_new();
-        char *uses = get_value("build:use");
+        // package.use.<name> takes precedence over global build:use for builds.
+        char *package_name = ympbuild_get_value(&ymp, "name");
+        char *package_use = (package_name && package_name[0] != '\0')
+                                ? ymp_get_config_value("package.use", package_name)
+                                : NULL;
+        free(package_name);
+        char *uses = (package_use && package_use[0] != '\0')
+                         ? package_use
+                         : strdup(get_value("build:use"));
+        if (uses && uses[0] == '\0' && getenv("USE")) {
+            free(uses);
+            uses = strdup(getenv("USE"));
+        }
         if (uses && strlen(uses) > 0) {
             char **parts = split(uses, " ");
             if (parts) {
@@ -156,6 +168,7 @@ static int check_build_dependencies(const char *path) {
         }
         free_string_list(flag_list);
         array_unref(flags);
+        free(uses);
     }
 
     if (repos) {

@@ -1,3 +1,4 @@
+#include <config.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <utils/array.h>
+#include <utils/error.h>
 #include <utils/file.h>
 #include <utils/jobs.h>
 #include <utils/process.h>
@@ -112,6 +114,162 @@ static bool lib_installed(const char *lib) {
                    sizeof(char *), lib_compare) != NULL;
 }
 
+// Parse readelf -d output and return unique DT_NEEDED library names.
+static char **collect_needed_libs(const char *file) {
+    array *result = array_new();
+    if (!result || !file || !is_elf(file)) {
+        if (result) {
+            array_unref(result);
+        }
+        return calloc(1, sizeof(char *));
+    }
+    char *cmd[] = { (char *) "readelf", (char *) "-d", (char *) file, NULL };
+    char *output = getoutput_unshare(cmd, 0);
+    if (output) {
+        char **lines = split(output, "\n");
+        for (size_t i = 0; lines && lines[i]; i++) {
+            if (!strstr(lines[i], "NEEDED")) {
+                free(lines[i]);
+                continue;
+            }
+            char *open = strchr(lines[i], '[');
+            char *close = open ? strchr(open, ']') : NULL;
+            if (open && close) {
+                *close = '\0';
+                if (!array_has(result, open + 1)) {
+                    array_add(result, open + 1);
+                }
+            }
+            free(lines[i]);
+        }
+        free(lines);
+        free(output);
+    }
+    char **ret = array_get(result, NULL);
+    array_unref(result);
+    return ret ? ret : calloc(1, sizeof(char *));
+}
+
+// Resolve a needed soname to its full path using a cached ldconfig listing.
+static char *resolve_library_path(const char *name) {
+    static char *ldcache = NULL;
+    if (!name) {
+        return NULL;
+    }
+    if (ldcache == NULL) {
+        char *cmd1[] = { (char *) "ldconfig", (char *) "-p", NULL };
+        ldcache = getoutput_unshare(cmd1, 0);
+        if (!ldcache || ldcache[0] == '\0') {
+            free(ldcache);
+            char *cmd2[] = { (char *) "/sbin/ldconfig", (char *) "-p", NULL };
+            ldcache = getoutput_unshare(cmd2, 0);
+        }
+    }
+    if (ldcache) {
+        char **lines = split(ldcache, "\n");
+        for (size_t i = 0; lines && lines[i]; i++) {
+            if (strstr(lines[i], name)) {
+                char *arrow = strstr(lines[i], "=>");
+                if (arrow) {
+                    char *path = strip(arrow + 2);
+                    free(lines[i]);
+                    for (size_t j = i + 1; lines && lines[j]; j++) {
+                        free(lines[j]);
+                    }
+                    free(lines);
+                    return path;
+                }
+            }
+        }
+        for (size_t i = 0; lines && lines[i]; i++) {
+            free(lines[i]);
+        }
+        free(lines);
+    }
+    return strdup(name);
+}
+
+static char **detect_file_dependencies(const char *path) {
+    array *deps = array_new();
+    char **needed = collect_needed_libs(path);
+    for (size_t i = 0; needed && needed[i]; i++) {
+        char *resolved = resolve_library_path(needed[i]);
+        if (resolved && !array_has(deps, resolved)) {
+            array_add(deps, resolved);
+        }
+        free(resolved);
+        free(needed[i]);
+    }
+    free(needed);
+    char **ret = array_get(deps, NULL);
+    array_unref(deps);
+    return ret ? ret : calloc(1, sizeof(char *));
+}
+
+static int detect_file_dep_main(char **args) {
+    for (size_t i = 0; args && args[i]; i++) {
+        char **deps = detect_file_dependencies(args[i]);
+        for (size_t j = 0; deps && deps[j]; j++) {
+            print("%s\n", deps[j]);
+            free(deps[j]);
+        }
+        free(deps);
+    }
+    return 0;
+}
+
+// Inspect the installed package's file manifest (40-char hash + path lines)
+// and collect the libraries required by the ELF files it owns.
+static int detect_dep_main(char **args) {
+    int status = 0;
+    for (size_t i = 0; args && args[i]; i++) {
+        char *manifest = build_string("%s/%s/files/%s", get_value("DESTDIR"),
+                                      STORAGE, args[i]);
+        if (!isfile(manifest)) {
+            char *msg = build_string(_("%s is not an installed package.\n"), args[i]);
+            error_add(msg);
+            free(msg);
+            free(manifest);
+            status = 1;
+            continue;
+        }
+        char *data = readfile(manifest);
+        array *deps = array_new();
+        if (data) {
+            char **lines = split(data, "\n");
+            for (size_t j = 0; lines && lines[j]; j++) {
+                if (strlen(lines[j]) > 41) {
+                    char *rel = lines[j] + 41;
+                    char *full = build_string("%s/%s", get_value("DESTDIR"), rel);
+                    if (full && is_elf(full)) {
+                        char **fdeps = detect_file_dependencies(full);
+                        for (size_t k = 0; fdeps && fdeps[k]; k++) {
+                            if (!array_has(deps, fdeps[k])) {
+                                array_add(deps, fdeps[k]);
+                            }
+                            free(fdeps[k]);
+                        }
+                        free(fdeps);
+                    }
+                    free(full);
+                }
+                free(lines[j]);
+            }
+            free(lines);
+            free(data);
+        }
+        free(manifest);
+        char **list = array_get(deps, NULL);
+        array_unref(deps);
+        for (size_t j = 0; list && list[j]; j++) {
+            print("%s%s", list[j], list[j + 1] ? " " : "\n");
+            free(list[j]);
+        }
+        free(list);
+    }
+    return status;
+}
+
 static int readelf_callback(void *args) {
     char *file = (char *) args;
     const char *cmd[] = { "readelf", "-d", file, NULL };
@@ -198,9 +356,13 @@ static int readelf_check() {
 }
 
 static int revdep_main(void **args) {
-    (void) args;
+    char **argv = (char **) args;
     if (get_bool("pkgconfig")) {
         pkgconf_check();
+    } else if (get_bool("detect-file-dep")) {
+        return detect_file_dep_main(argv);
+    } else if (get_bool("detect-dep")) {
+        return detect_dep_main(argv);
     } else {
         readelf_check();
     }
@@ -215,6 +377,8 @@ void revdep_init(OperationManager *manager) {
     op.min_args = 0;
     op.help = help_new();
     help_add_parameter(op.help, "--pkgconfig", _("check pkgconfig files instead of ELF binaries"));
+    help_add_parameter(op.help, "--detect-dep", _("detect package dependencies"));
+    help_add_parameter(op.help, "--detect-file-dep", _("detect file dependencies"));
     op.call = (callback) revdep_main;
     operation_register(manager, op);
 }

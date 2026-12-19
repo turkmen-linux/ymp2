@@ -31,6 +31,7 @@ visible sandbox_handle_t *sandbox_new() {
     }
     sandbox->flags = CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWUSER | CLONE_NEWNET;
     sandbox->hostname = strdup("sandbox");
+    sandbox->rootfs = strdup("/tmp/ymp-root");
     sandbox->uid = getuid();
     sandbox->gid = getgid();
     sandbox->binds = array_new();
@@ -40,6 +41,15 @@ visible sandbox_handle_t *sandbox_new() {
 visible void sandbox_configure_hostname(sandbox_handle_t *sandbox, const char *hostname) {
     free(sandbox->hostname);
     sandbox->hostname = strdup(hostname);
+}
+
+// Configure the temporary rootfs path; each sandbox mount is prefixed with it.
+visible void sandbox_configure_rootfs(sandbox_handle_t *sandbox, const char *rootfs) {
+    if (!sandbox) {
+        return;
+    }
+    free(sandbox->rootfs);
+    sandbox->rootfs = strdup(rootfs ? rootfs : "/tmp/ymp-root");
 }
 
 visible void sandbox_configure_flags(sandbox_handle_t *sandbox, int flags) {
@@ -80,9 +90,10 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
     }
 
     // New rootfs.
-    create_dir("/tmp/ymp-root");
-    rc = mount("tmpfs", "/tmp/ymp-root", "tmpfs", 0, NULL);
-    rc = chdir("/tmp/ymp-root");
+    const char *rootfs = sandbox->rootfs ? sandbox->rootfs : "/tmp/ymp-root";
+    create_dir(rootfs);
+    rc = mount("tmpfs", rootfs, "tmpfs", 0, NULL);
+    rc = chdir(rootfs);
     if (rc) {
         exit(rc);
     }
@@ -102,7 +113,7 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
             free(binds[i]);
             continue;
         }
-        char *target = build_string("/tmp/ymp-root%s", parts[1]);
+        char *target = build_string("%s%s", rootfs, parts[1]);
         // A "tmpfs" source is mounted as a fresh tmpfs instead of a bind mount.
         int ret;
         create_dir(target);
@@ -126,7 +137,7 @@ visible void sandbox_apply(sandbox_handle_t *sandbox) {
     free(binds);
 
     // Chroot into the rootfs.
-    rc = chroot("/tmp/ymp-root");
+    rc = chroot(rootfs);
     if (rc) {
         exit(rc);
     }
@@ -151,6 +162,7 @@ visible void sandbox_configure_network(sandbox_handle_t *sandbox, bool enabled) 
 visible void sandbox_unref(sandbox_handle_t *sandbox) {
     debug("sandbox unref\n");
     free(sandbox->hostname);
+    free(sandbox->rootfs);
     array_unref(sandbox->binds);
     free(sandbox);
 }

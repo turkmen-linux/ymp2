@@ -123,6 +123,11 @@ static bool fetch_internal(const char *url, const char *path, FetchProgressCallb
     curl_easy_setopt(fetch->curl, CURLOPT_WRITEFUNCTION, write_data);
     curl_easy_setopt(fetch->curl, CURLOPT_WRITEDATA, fetch);
     curl_easy_setopt(fetch->curl, CURLOPT_FOLLOWLOCATION, 1L);
+    // --ignore-ssl is only honored when explicitly requested by the caller.
+    if (get_bool("ignore-ssl")) {
+        curl_easy_setopt(fetch->curl, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(fetch->curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
 
     if (cb) {
         curl_easy_setopt(fetch->curl, CURLOPT_XFERINFOFUNCTION, progress_callback);

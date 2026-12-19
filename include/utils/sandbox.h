@@ -19,6 +19,7 @@
 typedef struct {
     int flags;          /* unshare flags */
     char *hostname;     /* hostname inside the sandbox */
+    char *rootfs;       /* temporary root filesystem path */
     uid_t uid;          /* host uid mapped to root */
     gid_t gid;          /* host gid mapped to root */
     array *binds;       /* registered mounts as "src target" strings */
@@ -34,6 +35,11 @@ sandbox_handle_t *sandbox_new();
  * @brief Sets the hostname used inside the sandbox.
  */
 void sandbox_configure_hostname(sandbox_handle_t *sandbox, const char *hostname);
+
+/**
+ * @brief Sets the temporary root filesystem path used by the sandbox.
+ */
+void sandbox_configure_rootfs(sandbox_handle_t *sandbox, const char *rootfs);
 
 /**
  * @brief Sets the unshare flags.

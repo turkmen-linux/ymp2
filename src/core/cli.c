@@ -1,6 +1,7 @@
 #include <config.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <core/interpreter.h>
 #include <core/logger.h>
@@ -36,6 +37,21 @@ visible int ymp_main(int argc, char **argv) {
     const char *prog = strrchr(argv[0], '/');
     prog = prog ? prog + 1 : argv[0];
     bool as_ympsh = iseq(prog, "ympsh");
+    // Pre-scan --config so configuration is loaded before parse_args applies
+    // the remaining CLI options; this keeps explicit CLI values dominant.
+    for (int i = 1; i < argc; i++) {
+        if (iseq(argv[i], "--")) {
+            break;
+        }
+        if (iseq(argv[i], "--config") && i + 1 < argc) {
+            variable_set_value(ymp->variables, "config", argv[i + 1]);
+        } else if (strncmp(argv[i], "--config=", 9) == 0) {
+            variable_set_value(ymp->variables, "config", argv[i] + 9);
+        }
+    }
+    if (variable_get_value(ymp->variables, "config")[0] != '\0') {
+        ymp_reload_config();
+    }
     char **args = argc > 1 ? parse_args(argv + 1, false) : NULL;
     if (!args || !args[0]) {
         if (as_ympsh) {

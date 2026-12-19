@@ -1,4 +1,5 @@
 #include <dlfcn.h>
+#include <ctype.h>
 #include <locale.h>
 #include <signal.h>
 #include <stdio.h>
@@ -37,6 +38,7 @@ typedef struct {
 } YmpPrivate;
 
 Ymp *global;
+static char *loaded_config_data = NULL;
 
 static YmpPrivate *queue_init() {
     YmpPrivate *queue = (YmpPrivate *) calloc(1, sizeof(YmpPrivate));
@@ -128,29 +130,44 @@ static void config_set_ymp(VariableManager *manager, const char *key, const char
     } else if (strcmp(key, "allow-oem") == 0 || strcmp(key, "unblock") == 0 ||
                strcmp(key, "useragent") == 0 || strcmp(key, "compress") == 0 ||
                strcmp(key, "no-emerge") == 0 || strcmp(key, "debug") == 0 ||
-               strcmp(key, "verbose") == 0) {
+               strcmp(key, "verbose") == 0 || strcmp(key, "check-oem") == 0 ||
+               strcmp(key, "block-wsl") == 0 || strcmp(key, "warn-usrmerge") == 0) {
         variable_set_value(manager, key, value);
     }
 }
 
-static void load_config_file(VariableManager *manager) {
-    const char *config_path = "/etc/ymp.yaml";
-    const char *destdir = variable_get_value(manager, "DESTDIR");
-    char *scoped = NULL;
-    if (destdir && destdir[0] != '\0' && strcmp(destdir, "/") != 0) {
-        scoped = build_string("%s/etc/ymp.yaml", destdir);
-        if (isfile(scoped)) {
-            config_path = scoped;
-        }
+// Select --config first, then a DESTDIR-scoped config file, then /etc/ymp.yaml.
+static char *config_default_path(VariableManager *manager) {
+    const char *explicit = variable_get_value(manager, "config");
+    if (explicit && explicit[0] != '\0') {
+        return strdup(explicit);
     }
-    char *data = isfile(config_path) ? readfile(config_path) : NULL;
-    free(scoped);
+    const char *destdir = variable_get_value(manager, "DESTDIR");
+    if (destdir && destdir[0] != '\0' && strcmp(destdir, "/") != 0) {
+        char *scoped = build_string("%s/etc/ymp.yaml", destdir);
+        if (isfile(scoped)) {
+            return scoped;
+        }
+        free(scoped);
+    }
+    return strdup("/etc/ymp.yaml");
+}
+
+static void load_config_file(VariableManager *manager) {
+    char *config_path = config_default_path(manager);
+    char *data = (config_path && isfile(config_path)) ? readfile(config_path) : NULL;
+    free(config_path);
+    // Keep the parsed source around so dotted lookups such as package.use can
+    // be queried later without re-reading the file.
+    free(loaded_config_data);
+    loaded_config_data = data;
     if (!data) {
         return;
     }
     static const char *ymp_keys[] = {
         "use", "allow-oem", "unblock", "useragent", "compress",
-        "no-emerge", "debug", "verbose", NULL
+        "no-emerge", "debug", "verbose", "check-oem", "block-wsl",
+        "warn-usrmerge", NULL
     };
     static const char *build_keys[] = {
         "directory", "jobs", "cc", "cflags", "cxxflags", "ldflags",
@@ -178,7 +195,43 @@ static void load_config_file(VariableManager *manager) {
         }
         free(area);
     }
-    free(data);
+}
+
+// Reload the active config file after --config changes the selected path.
+visible void ymp_reload_config(void) {
+    if (global) {
+        load_config_file(global->variables);
+    }
+}
+
+// Look up a dotted configuration section (for example "package.use") and key.
+visible char *ymp_get_config_value(const char *section, const char *key) {
+    if (!loaded_config_data || !section || !key) {
+        return NULL;
+    }
+    char *current = strdup(loaded_config_data);
+    char *copy = strdup(section);
+    if (!current || !copy) {
+        free(current);
+        free(copy);
+        return NULL;
+    }
+    char *save = NULL;
+    for (char *token = strtok_r(copy, ".", &save); token;
+         token = strtok_r(NULL, ".", &save)) {
+        if (!yaml_has_area(current, token)) {
+            free(current);
+            free(copy);
+            return NULL;
+        }
+        char *next = yaml_get_area(current, token);
+        free(current);
+        current = next;
+    }
+    char *value = yaml_get_value(current, key);
+    free(current);
+    free(copy);
+    return value;
 }
 
 visible Ymp *ymp_init() {
@@ -275,11 +328,73 @@ static void ymp_set_logger_status() {
     logger_set_status(ERROR, true);
 }
 
+static bool contains_ci(const char *text, const char *needle) {
+    if (!text || !needle) {
+        return false;
+    }
+    size_t nlen = strlen(needle);
+    if (nlen == 0) {
+        return true;
+    }
+    for (const char *p = text; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i] &&
+               tolower((unsigned char) p[i]) == tolower((unsigned char) needle[i])) {
+            i++;
+        }
+        if (i == nlen) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Optional platform checks are opt-in so normal Linux/container usage is not
+// rejected; unlike the old ymp1 WSL blocker, failures report errors safely.
+static bool platform_checks(void) {
+    if (get_bool("block-wsl")) {
+        char *version = isfile("/proc/version") ? readfile("/proc/version") : NULL;
+        bool wsl = version && (contains_ci(version, "microsoft") || contains_ci(version, "wsl"));
+        free(version);
+        if (wsl) {
+            error_add(_("Using ymp in WSL environment is not allowed.\n"));
+            return false;
+        }
+    }
+    if (get_bool("check-oem")) {
+        if (isfile("/sys/firmware/acpi/tables/MSDM") &&
+            !get_bool("allow-oem") && !isfile("/.allow-oem")) {
+            error_add(_("OEM is not allowed! Please use --allow-oem to allow oem.\n"));
+            return false;
+        }
+    }
+    if (get_bool("warn-usrmerge")) {
+        bool merged = false;
+        const char *links[] = { "/bin", "/sbin", "/lib", "/lib64", NULL };
+        for (size_t i = 0; links[i] && !merged; i++) {
+            if (issymlink(links[i])) {
+                char *target = sreadlink(links[i]);
+                if (target && strstr(target, "usr")) {
+                    merged = true;
+                }
+                free(target);
+            }
+        }
+        if (merged) {
+            warning(_("UsrMerge detected! Ymp may not working good.\n"));
+        }
+    }
+    return true;
+}
+
 visible int ymp_run(Ymp *ymp) {
 #ifndef NDEBUG
     size_t begin_time = get_epoch();
 #endif
     ymp_set_logger_status();
+    if (!platform_checks()) {
+        return 31;
+    }
     YmpPrivate *queue = (YmpPrivate *) ymp->priv_data;
     int rc = 0;
     for (size_t i = 0; i < queue->length; i++) {

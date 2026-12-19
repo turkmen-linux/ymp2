@@ -81,7 +81,7 @@ void setget_init(OperationManager *manager) {
     Operation dummy;
     dummy.name = ":";
     dummy.description = _("Do nothing");
-    dummy.alias = NULL;
+    dummy.alias = "#";
     dummy.min_args = 0;
     dummy.help = help_new();
     help_add_string(dummy.help, _("Takes no arguments. Do nothing, always succeeds"));

@@ -389,7 +389,8 @@ static bool option_takes_value(const char *name) {
         "bind", "address", "port", "build:cc", "build:cxx", "build:cflags",
         "build:cxxflags", "build:ldflags", "build:token", "build:use",
         "build:directory", "buildtypes", "uses",
-        "type", "algorithm", "builddir", "plugindir", "compress", NULL
+        "type", "algorithm", "builddir", "plugindir", "compress", "config",
+        "shared", "tmpfs", "rootfs", "uid", "gid", "allow", NULL
     };
     for (size_t i = 0; values[i]; i++) {
         if (strcmp(name, values[i]) == 0) {
@@ -739,7 +740,7 @@ visible int run_script(const char *script) {
             }
             goto args_cleanup;
         }
-        if (iseq(args[0], "read")) {
+        if (iseq(args[0], "read") || iseq(args[0], "input")) {
             char buf[1024];
             if (fgets(buf, sizeof(buf), stdin)) {
                 size_t blen = strlen(buf);
@@ -750,7 +751,7 @@ visible int run_script(const char *script) {
             }
             goto args_cleanup;
         }
-        if (iseq(args[0], "exit")) {
+        if (iseq(args[0], "exit") || iseq(args[0], "bye")) {
             if (args[1])
                 rc = atoi(args[1]);
             else
@@ -833,7 +834,8 @@ visible int run_interactive_shell(void) {
                 free(trimmed);
                 continue;
             }
-            if (iseq(trimmed, "exit") || startswith(trimmed, "exit ")) {
+            if (iseq(trimmed, "exit") || startswith(trimmed, "exit ") ||
+                iseq(trimmed, "bye") || startswith(trimmed, "bye ")) {
                 rc = 0;
                 free(trimmed);
                 break;

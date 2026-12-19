@@ -187,6 +187,18 @@ void ymp_unref(Ymp* ymp);
 /** @cond */
 invisible Ymp *global;
 /** @endcond */
+/**
+ * @brief Reloads the configuration file selected by the current variables.
+ */
+void ymp_reload_config(void);
+
+/**
+ * @brief Reads a value from a dotted configuration section such as
+ *        "package.use" for the given key/package name.
+ * @return Newly allocated value or NULL when not found.
+ */
+char *ymp_get_config_value(const char *section, const char *key);
+
 #ifdef PLUGIN_SUPPORT
 /**
  * @brief Loads a plugin from the specified path into the Ymp instance.

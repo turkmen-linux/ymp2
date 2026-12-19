@@ -504,8 +504,24 @@ static bool build_action_enabled(const char *name) {
 }
 
 static char **get_uses(ympbuild *ymp) {
-    // Retrieve the value of the "build:use" variable from the global variable store
-    char *uses = variable_get_value(global->variables, "build:use");
+    // Per-package configuration overrides the global build:use setting;
+    // USE is used as a legacy fallback when no ymp2 setting is present.
+    char *package_name = ympbuild_get_value(ymp, "name");
+    char *package_use = (package_name && package_name[0] != '\0')
+                            ? ymp_get_config_value("package.use", package_name)
+                            : NULL;
+    free(package_name);
+    char *uses = NULL;
+    if (package_use && package_use[0] != '\0') {
+        uses = strdup(package_use);
+    } else {
+        const char *global_use = variable_get_value(global->variables, "build:use");
+        if ((!global_use || global_use[0] == '\0') && getenv("USE")) {
+            global_use = getenv("USE");
+        }
+        uses = strdup(global_use ? global_use : "");
+    }
+    free(package_use);
 
     // Create a new array to hold the uses
     array *flag = array_new();
@@ -562,6 +578,7 @@ static char **get_uses(ympbuild *ymp) {
 
     // Unreference the flag array to manage memory
     array_unref(flag);
+    free(uses);
 
     // Return the array of uses
     return ret;
