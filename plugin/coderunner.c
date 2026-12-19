@@ -7,8 +7,7 @@
  * through "/bin/bash -c" in a clean child environment containing only a
  * standard PATH plus the entries listed in the job's environs field.
  *
- * Parsing is intentionally self-contained so this operation does not depend on
- * the ymp2 build/YAML helpers beyond reading the job file and writing errors.
+ * Job files are parsed with the ymp YAML helpers in utils/yaml.h.
  */
 
 #include <stdbool.h>
@@ -26,6 +25,7 @@
 #include <utils/error.h>
 #include <utils/file.h>
 #include <utils/string.h>
+#include <utils/yaml.h>
 
 static VariableManager *vars;
 static Ymp *ymp_instance;
@@ -75,6 +75,7 @@ typedef struct {
     char **steps;
     size_t step_count;
     size_t step_capacity;
+    char *jobs_area;
     CodeRunnerJob *jobs;
     size_t job_count;
     size_t job_capacity;
@@ -174,6 +175,7 @@ static void cr_free_file(CodeRunnerFile *file) {
     }
     free(file->name);
     free(file->on_fail);
+    free(file->jobs_area);
     for (size_t i = 0; i < file->step_count; i++) {
         free(file->steps[i]);
     }
@@ -195,334 +197,121 @@ static void cr_free_file(CodeRunnerFile *file) {
     memset(file, 0, sizeof(*file));
 }
 
-// Count leading spaces/tabs used to determine YAML-like nesting.
-static size_t cr_line_indent(const char *line) {
-    size_t indent = 0;
-    while (line && (line[indent] == ' ' || line[indent] == '\t')) {
-        indent++;
-    }
-    return indent;
-}
-
-// Parse a flow-style list such as "[a, b, \"c\"]" into a string list.
-static bool cr_parse_inline_list(char ***list, size_t *count, size_t *capacity,
-                                 const char *value) {
-    char *copy = strdup(value);
-    if (!copy) {
-        return false;
-    }
-    size_t len = strlen(copy);
-    while (len > 0 && (copy[len - 1] == '\r' || copy[len - 1] == '\n' || copy[len - 1] == ' ')) {
-        copy[--len] = '\0';
-    }
-    char *start = copy;
-    while (*start == '[' || *start == ' ') {
-        start++;
-    }
-    len = strlen(start);
-    while (len > 0 && (start[len - 1] == ']' || start[len - 1] == ' ')) {
-        start[--len] = '\0';
-    }
-    char *save = NULL;
-    for (char *item = strtok_r(start, ",", &save); item;
-         item = strtok_r(NULL, ",", &save)) {
-        char *trimmed = cr_trim_copy(item, NULL);
-        if (trimmed) {
-            cr_unquote(trimmed);
-            cr_list_add(list, count, capacity, trimmed);
-            free(trimmed);
-        }
-    }
-    free(copy);
-    return true;
-}
-
-// Convert a literal "|" or ">" block into one command string, removing the
-// common indentation of the block's non-empty lines.
-static void cr_add_block_command(CodeRunnerJob *job, char **lines,
-                                 size_t start, size_t end, size_t field_indent) {
-    size_t block_indent = (size_t) -1;
-    for (size_t i = start; i < end; i++) {
-        size_t len = 0;
-        while (lines[i][len] && lines[i][len] != '\r') {
-            len++;
-        }
-        if (len == 0) {
-            continue;
-        }
-        size_t indent = cr_line_indent(lines[i]);
-        if (indent <= field_indent) {
-            continue;
-        }
-        if (indent < block_indent) {
-            block_indent = indent;
-        }
-    }
-    if (block_indent == (size_t) -1) {
-        block_indent = field_indent + 2;
-    }
-    size_t total = 1;
-    for (size_t i = start; i < end; i++) {
-        size_t len = 0;
-        while (lines[i][len] && lines[i][len] != '\r') {
-            len++;
-        }
-        total += len + 1;
-    }
-    char *block = calloc(total, sizeof(char));
-    if (!block) {
+// Remove trailing line endings from a parsed value in place.
+static void cr_strip_trailing_newlines(char *value) {
+    if (!value) {
         return;
     }
-    for (size_t i = start; i < end; i++) {
-        size_t len = 0;
-        while (lines[i][len] && lines[i][len] != '\r') {
-            len++;
-        }
-        if (len == 0) {
-            strcat(block, "\n");
-            continue;
-        }
-        size_t indent = cr_line_indent(lines[i]);
-        size_t skip = indent < block_indent ? indent : block_indent;
-        strcat(block, lines[i] + skip);
-        strcat(block, "\n");
+    size_t len = strlen(value);
+    while (len > 0 && (value[len - 1] == '\n' || value[len - 1] == '\r')) {
+        value[--len] = '\0';
     }
-    size_t blen = strlen(block);
-    while (blen > 0 && block[blen - 1] == '\n') {
-        block[--blen] = '\0';
-    }
-    if (block[0] != '\0') {
-        cr_list_add(&job->run, &job->run_count, &job->run_capacity, block);
-    }
-    free(block);
 }
 
-// Parse the indentation-sensitive job file format. The parser recognizes the
-// top-level name/on-fail/steps/jobs keys, list and block forms for steps,
-// environs and run, and ignores comments and blank lines.
+// Parse one job from the jobs area using the ymp YAML helpers. Jobs are loaded
+// lazily by name because only steps and the on-fail job can be executed.
+static CodeRunnerJob *cr_parse_job(CodeRunnerFile *file, const char *name) {
+    if (!file || !name) {
+        return NULL;
+    }
+    CodeRunnerJob *existing = cr_find_job(file, name);
+    if (existing) {
+        return existing;
+    }
+    if (!file->jobs_area || !yaml_has_area(file->jobs_area, name)) {
+        return NULL;
+    }
+    char *job_data = yaml_get_area(file->jobs_area, name);
+    if (!job_data) {
+        return NULL;
+    }
+    CodeRunnerJob *job = cr_add_job(file);
+    if (!job) {
+        free(job_data);
+        return NULL;
+    }
+    job->name = strdup(name);
+    job->uses = yaml_get_value(job_data, "uses");
+    cr_unquote(job->uses);
+
+    int count = 0;
+    char **items = yaml_get_array(job_data, "environs", &count);
+    for (int i = 0; i < count; i++) {
+        cr_unquote(items[i]);
+        cr_list_add(&job->environs, &job->environ_count,
+                    &job->environ_capacity, items[i]);
+    }
+    if (items) {
+        for (int i = 0; i < count; i++) {
+            free(items[i]);
+        }
+        free(items);
+    }
+
+    char *run_value = yaml_get_value(job_data, "run");
+    if (run_value && (run_value[0] == '|' || run_value[0] == '>')) {
+        char *block = yaml_get_area(job_data, "run");
+        if (block) {
+            cr_strip_trailing_newlines(block);
+            if (block[0] != '\0') {
+                cr_list_add(&job->run, &job->run_count, &job->run_capacity,
+                            block);
+            }
+            free(block);
+        }
+    } else if (run_value && run_value[0] != '\0' && run_value[0] != '[') {
+        cr_unquote(run_value);
+        cr_list_add(&job->run, &job->run_count, &job->run_capacity, run_value);
+    } else {
+        count = 0;
+        items = yaml_get_array(job_data, "run", &count);
+        for (int i = 0; i < count; i++) {
+            cr_unquote(items[i]);
+            cr_list_add(&job->run, &job->run_count, &job->run_capacity,
+                        items[i]);
+        }
+        if (items) {
+            for (int i = 0; i < count; i++) {
+                free(items[i]);
+            }
+            free(items);
+        }
+    }
+    free(run_value);
+    free(job_data);
+    return job;
+}
+
+// Parse the job file through the ymp YAML parser.
 static CodeRunnerFile *cr_parse_file(const char *data) {
+    if (!data) {
+        return NULL;
+    }
     CodeRunnerFile *file = calloc(1, sizeof(CodeRunnerFile));
     if (!file) {
         return NULL;
     }
-    char **lines = split(data, "\n");
-    if (!lines) {
-        free(file);
-        return NULL;
+    file->name = yaml_get_value(data, "name");
+    cr_unquote(file->name);
+    file->on_fail = yaml_get_value(data, "on-fail");
+    cr_unquote(file->on_fail);
+
+    int step_count = 0;
+    char **steps = yaml_get_array(data, "steps", &step_count);
+    for (int i = 0; i < step_count; i++) {
+        cr_unquote(steps[i]);
+        cr_list_add(&file->steps, &file->step_count, &file->step_capacity,
+                    steps[i]);
     }
-    size_t line_count = 0;
-    while (lines[line_count]) {
-        line_count++;
+    if (steps) {
+        for (int i = 0; i < step_count; i++) {
+            free(steps[i]);
+        }
+        free(steps);
     }
-    enum { SEC_NONE, SEC_STEPS, SEC_JOBS } section = SEC_NONE;
-    CodeRunnerJob *current_job = NULL;
-    size_t job_indent = 0;
-    for (size_t i = 0; i < line_count; i++) {
-        char *raw = lines[i];
-        size_t indent = cr_line_indent(raw);
-        char *content = raw + indent;
-        char *trimmed = cr_trim_copy(content, NULL);
-        if (!trimmed) {
-            continue;
-        }
-        if (trimmed[0] == '\0' || trimmed[0] == '#') {
-            free(trimmed);
-            continue;
-        }
-        if (indent == 0) {
-            current_job = NULL;
-            char *colon = strchr(trimmed, ':');
-            if (!colon) {
-                free(trimmed);
-                section = SEC_NONE;
-                continue;
-            }
-            *colon = '\0';
-            char *key = cr_trim_copy(trimmed, NULL);
-            char *value = cr_trim_copy(colon + 1, NULL);
-            cr_unquote(value);
-            if (strcmp(key, "name") == 0) {
-                free(file->name);
-                file->name = value;
-                value = NULL;
-            } else if (strcmp(key, "on-fail") == 0) {
-                free(file->on_fail);
-                file->on_fail = value;
-                value = NULL;
-            } else if (strcmp(key, "steps") == 0) {
-                section = SEC_STEPS;
-                if (value && value[0] == '[') {
-                    cr_parse_inline_list(&file->steps, &file->step_count,
-                                         &file->step_capacity, value);
-                }
-            } else if (strcmp(key, "jobs") == 0) {
-                section = SEC_JOBS;
-                job_indent = 0;
-            } else {
-                section = SEC_NONE;
-            }
-            free(key);
-            free(value);
-            free(trimmed);
-            continue;
-        }
-        if (section == SEC_STEPS) {
-            if (strncmp(trimmed, "- ", 2) == 0) {
-                char *step = cr_trim_copy(trimmed + 2, NULL);
-                if (step) {
-                    cr_unquote(step);
-                    cr_list_add(&file->steps, &file->step_count,
-                                &file->step_capacity, step);
-                    free(step);
-                }
-            }
-            free(trimmed);
-            continue;
-        }
-        if (section != SEC_JOBS) {
-            free(trimmed);
-            continue;
-        }
-        if (job_indent == 0) {
-            job_indent = indent;
-        }
-        if (indent == job_indent) {
-            char *colon = strchr(trimmed, ':');
-            if (colon) {
-                char *job_name = cr_trim_copy(trimmed, colon);
-                if (job_name) {
-                    cr_unquote(job_name);
-                    current_job = cr_add_job(file);
-                    if (current_job) {
-                        current_job->name = job_name;
-                    } else {
-                        free(job_name);
-                    }
-                }
-            }
-            free(trimmed);
-            continue;
-        }
-        if (!current_job || indent < job_indent) {
-            free(trimmed);
-            continue;
-        }
-        char *colon = strchr(trimmed, ':');
-        if (!colon) {
-            free(trimmed);
-            continue;
-        }
-        *colon = '\0';
-        char *key = cr_trim_copy(trimmed, NULL);
-        char *value = cr_trim_copy(colon + 1, NULL);
-        if (!key || !value) {
-            free(key);
-            free(value);
-            free(trimmed);
-            continue;
-        }
-        if (strcmp(key, "uses") == 0) {
-            cr_unquote(value);
-            free(current_job->uses);
-            current_job->uses = value;
-            value = NULL;
-        } else if (strcmp(key, "environs") == 0) {
-            if (value[0] == '[') {
-                cr_parse_inline_list(&current_job->environs,
-                                     &current_job->environ_count,
-                                     &current_job->environ_capacity, value);
-            } else if (value[0] == '\0') {
-                size_t j = i + 1;
-                for (; j < line_count; j++) {
-                    size_t child_indent = cr_line_indent(lines[j]);
-                    char *child = lines[j] + child_indent;
-                    char *child_trim = cr_trim_copy(child, NULL);
-                    if (!child_trim) {
-                        continue;
-                    }
-                    if (child_trim[0] == '\0') {
-                        free(child_trim);
-                        continue;
-                    }
-                    if (child_indent <= indent ||
-                        strncmp(child_trim, "- ", 2) != 0) {
-                        free(child_trim);
-                        break;
-                    }
-                    char *env = cr_trim_copy(child_trim + 2, NULL);
-                    if (env) {
-                        cr_unquote(env);
-                        cr_list_add(&current_job->environs,
-                                    &current_job->environ_count,
-                                    &current_job->environ_capacity, env);
-                        free(env);
-                    }
-                    free(child_trim);
-                }
-                i = j > 0 ? j - 1 : i;
-            }
-        } else if (strcmp(key, "run") == 0) {
-            if (value[0] == '[') {
-                cr_parse_inline_list(&current_job->run,
-                                     &current_job->run_count,
-                                     &current_job->run_capacity, value);
-            } else if (value[0] == '|' || value[0] == '>') {
-                size_t j = i + 1;
-                for (; j < line_count; j++) {
-                    size_t raw_len = 0;
-                    while (lines[j][raw_len] && lines[j][raw_len] != '\r') {
-                        raw_len++;
-                    }
-                    if (raw_len == 0) {
-                        continue;
-                    }
-                    if (cr_line_indent(lines[j]) <= indent) {
-                        break;
-                    }
-                }
-                cr_add_block_command(current_job, lines, i + 1, j, indent);
-                i = j > 0 ? j - 1 : i;
-            } else if (value[0] != '\0') {
-                cr_unquote(value);
-                cr_list_add(&current_job->run, &current_job->run_count,
-                            &current_job->run_capacity, value);
-            } else {
-                size_t j = i + 1;
-                for (; j < line_count; j++) {
-                    size_t child_indent = cr_line_indent(lines[j]);
-                    char *child = lines[j] + child_indent;
-                    char *child_trim = cr_trim_copy(child, NULL);
-                    if (!child_trim) {
-                        continue;
-                    }
-                    if (child_trim[0] == '\0') {
-                        free(child_trim);
-                        continue;
-                    }
-                    if (child_indent <= indent ||
-                        strncmp(child_trim, "- ", 2) != 0) {
-                        free(child_trim);
-                        break;
-                    }
-                    char *cmd = cr_trim_copy(child_trim + 2, NULL);
-                    if (cmd) {
-                        cr_list_add(&current_job->run, &current_job->run_count,
-                                    &current_job->run_capacity, cmd);
-                        free(cmd);
-                    }
-                    free(child_trim);
-                }
-                i = j > 0 ? j - 1 : i;
-            }
-        }
-        free(key);
-        free(value);
-        free(trimmed);
+    if (yaml_has_area(data, "jobs")) {
+        file->jobs_area = yaml_get_area(data, "jobs");
     }
-    for (size_t i = 0; i < line_count; i++) {
-        free(lines[i]);
-    }
-    free(lines);
     return file;
 }
 
@@ -600,7 +389,7 @@ static int cr_run_steps(CodeRunnerFile *file) {
     }
     for (size_t i = 0; i < file->step_count; i++) {
         const char *step = file->steps[i];
-        CodeRunnerJob *job = cr_find_job(file, step);
+        CodeRunnerJob *job = cr_parse_job(file, step);
         if (!job) {
             char *msg = build_string(_("Job not found: %s\n"), step);
             error_add(msg);
@@ -611,7 +400,7 @@ static int cr_run_steps(CodeRunnerFile *file) {
         int status = cr_run_job(job);
         if (status != 0) {
             if (file->on_fail && file->on_fail[0]) {
-                CodeRunnerJob *fail_job = cr_find_job(file, file->on_fail);
+                CodeRunnerJob *fail_job = cr_parse_job(file, file->on_fail);
                 if (fail_job) {
                     int fail_status = cr_run_job(fail_job);
                     if (fail_status != 0) {

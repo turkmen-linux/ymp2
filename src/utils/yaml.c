@@ -10,6 +10,16 @@
 
 #define MAX_LINE_LENGTH 1024
 
+static bool yaml_line_is_comment(const char *line) {
+    if (!line) {
+        return false;
+    }
+    while (*line == ' ' || *line == '\t') {
+        line++;
+    }
+    return *line == '#';
+}
+
 visible bool yaml_has_area(const char *data, const char *path) {
     debug("%s\n", path);
     if (!data || !path) {
@@ -52,6 +62,9 @@ visible char *yaml_get_area(const char *data, const char *path) {
     size_t current_length = 0;  // Track the current length of area_data
 
     while (fgets(line, sizeof(line), stream)) {
+        if (yaml_line_is_comment(line)) {
+            continue;
+        }
         if (line[0] != ' ' && strstr(line, ":")) {
             if (in_area) {
                 break;  // Exit if we reach a new area
@@ -62,6 +75,16 @@ visible char *yaml_get_area(const char *data, const char *path) {
             }
         }
         if (in_area) {
+            if (current_length == 0) {
+                const char *content = line;
+                while (*content == ' ' || *content == '\t' ||
+                       *content == '\r' || *content == '\n') {
+                    content++;
+                }
+                if (*content == '\0') {
+                    continue;
+                }
+            }
             size_t line_length = strlen(line);
             // Ensure there's enough space in area_data
             if (current_length + line_length < area_data_size) {
@@ -107,6 +130,52 @@ visible char *yaml_get_value(const char *data, const char *name) {
     return ret;
 }
 
+static char **yaml_parse_inline_array(const char *value, int *count) {
+    array *a = array_new();
+    if (!a) {
+        return NULL;
+    }
+    char *copy = strdup(value);
+    if (!copy) {
+        array_unref(a);
+        return NULL;
+    }
+    char *start = copy;
+    while (*start == ' ' || *start == '\t') {
+        start++;
+    }
+    if (*start == '[') {
+        start++;
+    }
+    size_t len = strlen(start);
+    while (len > 0) {
+        char last = start[len - 1];
+        if (last == ']' || last == ' ' || last == '\t' ||
+            last == '\r' || last == '\n') {
+            start[--len] = '\0';
+        } else {
+            break;
+        }
+    }
+    char *save = NULL;
+    for (char *item = strtok_r(start, ",", &save); item;
+         item = strtok_r(NULL, ",", &save)) {
+        char *tmp = strip(item);
+        if (tmp && tmp[0] != '\0') {
+            array_add(a, tmp);
+        }
+        free(tmp);
+    }
+    free(copy);
+    size_t array_len = 0;
+    char **ret = array_get(a, &array_len);
+    if (count) {
+        *count = (int) array_len;
+    }
+    array_unref(a);
+    return ret;
+}
+
 visible char **yaml_get_array(const char *data, const char *name, int *count) {
     debug("%s\n", name);
     if (count) {
@@ -114,6 +183,19 @@ visible char **yaml_get_array(const char *data, const char *name, int *count) {
     }
     if (!data || !name) {
         return NULL;
+    }
+    char *inline_value = yaml_get_value(data, name);
+    if (inline_value) {
+        const char *content = inline_value;
+        while (*content == ' ' || *content == '\t') {
+            content++;
+        }
+        if (*content == '[') {
+            char **ret = yaml_parse_inline_array(inline_value, count);
+            free(inline_value);
+            return ret;
+        }
+        free(inline_value);
     }
     char line[MAX_LINE_LENGTH];
     array *a = array_new();
