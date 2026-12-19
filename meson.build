@@ -65,6 +65,10 @@ else
 endif
 
 
+# Compatibility command names used for the CLI and shell entry points.
+install_symlink('ymp', pointing_to: 'ymp-cli', install_dir: get_option('bindir'))
+install_symlink('ympsh', pointing_to: 'ymp-cli', install_dir: get_option('bindir'))
+
 # Misc
 if get_option('examples')
     subdir('examples')

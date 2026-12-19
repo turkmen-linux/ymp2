@@ -33,9 +33,14 @@ visible int ymp_main(int argc, char **argv) {
         ymp_unref(ymp);
         return 0;
     }
+    const char *prog = strrchr(argv[0], '/');
+    prog = prog ? prog + 1 : argv[0];
+    bool as_ympsh = iseq(prog, "ympsh");
     char **args = argc > 1 ? parse_args(argv + 1, false) : NULL;
     if (!args || !args[0]) {
-        if (iseq(variable_get_value(ymp->variables, "help"), "true")) {
+        if (as_ympsh) {
+            ymp_add(ymp, "shell", NULL);
+        } else if (iseq(variable_get_value(ymp->variables, "help"), "true")) {
             ymp_add(ymp, "help", NULL);
         } else {
             print(_("Please provide a command. Use 'ymp help' for usage information.\n"));

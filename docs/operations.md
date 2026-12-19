@@ -456,6 +456,23 @@ Aliases: `gg`, `ğ`.
 Scans `/proc` and sends `SIGTERM` to other processes named `ymp`, `ymp-cli`
 or `ympsh`, skipping PID 1, the current process and its parent.
 
+## Installed Commands and Helper Scripts
+
+The Meson install also provides command entry points and helper scripts:
+
+- `ymp` and `ympsh` symlinks to `ymp-cli`. Invoking `ympsh` with no arguments
+  starts the interactive ympsh shell.
+- `ympstrap TARGET [PACKAGES...]` — bootstrap script for creating a target
+  root filesystem and installing base packages, runtime dependencies and
+  requested packages. `REPO` defaults to the Turkman binary repository mirror.
+- `gcc-ymp` and `g++-ymp` — compiler wrappers using the installed
+  `start-$(uname -m).o` and `-nostdlib -lc -fno-plt`; `-c`, `-static` and
+  `-nostdlib` invocations pass straight through to the real compiler.
+- `git-ymp DIFF-REF [ymp build options]` — builds `ympbuild` files changed
+  in `git diff DIFF-REF`.
+- Bash completion for `ymp`, `ymp-cli` and `ympsh`, plus the archive extract
+  desktop entry and the Vala binding (see [libymp.md](libymp.md)).
+
 ## Plugin Operations
 
 Plugins are built into shared libraries under the configured plugin

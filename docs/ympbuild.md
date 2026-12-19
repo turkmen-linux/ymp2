@@ -238,7 +238,9 @@ ymp-cli build --build:use="foo bar" --output=./out ./package
 If `build:use` is empty, all flags in `uses` are enabled. Include `extra` to
 expand `uses_extra` as well. Selected flags are exposed to the build header
 as `use_<flag>=31`, and `<flag>_depends` entries are added to the generated
-binary package's `depends` list.
+binary package's `depends` list. In `/etc/ymp.yaml`, `ymp.use` maps to
+`build:use`; the special value `all` is ignored because enabling all regular
+`uses` flags is already the default.
 
 ## Generated Packages and Metadata
 

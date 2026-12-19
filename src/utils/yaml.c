@@ -127,6 +127,41 @@ visible char *yaml_get_value(const char *data, const char *name) {
     }
     fclose(stream);
     char *ret = in_value ? strip(value) : NULL;
+    // Missing keys return NULL so callers can distinguish them from empty values.
+    if (!ret) {
+        return NULL;
+    }
+    // Strip YAML comments outside quoted text while preserving literal '#' characters.
+    char quote = 0;
+    for (size_t i = 0; ret[i]; i++) {
+        if (quote) {
+            if (ret[i] == '\\' && ret[i + 1]) {
+                i++;
+            } else if (ret[i] == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (ret[i] == '"' || ret[i] == '\'') {
+            quote = ret[i];
+        } else if (ret[i] == '#' &&
+                   (i == 0 || ret[i - 1] == ' ' || ret[i - 1] == '\t')) {
+            ret[i] = '\0';
+            break;
+        }
+    }
+    // Remove trailing whitespace left behind after comment removal.
+    size_t len = strlen(ret);
+    while (len > 0 && (ret[len - 1] == ' ' || ret[len - 1] == '\t')) {
+        ret[--len] = '\0';
+    }
+    // Unquote a scalar surrounded by matching single or double quotes.
+    if (len >= 2 &&
+        ((ret[0] == '"' && ret[len - 1] == '"') ||
+         (ret[0] == '\'' && ret[len - 1] == '\''))) {
+        memmove(ret, ret + 1, len - 2);
+        ret[len - 2] = '\0';
+    }
     return ret;
 }
 

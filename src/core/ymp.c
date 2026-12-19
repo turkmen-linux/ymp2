@@ -19,6 +19,7 @@
 #include <utils/process.h>
 #include <utils/string.h>
 #include <utils/tty.h>
+#include <utils/yaml.h>
 
 void ctx_init(OperationManager *manager);
 
@@ -92,6 +93,94 @@ static void load_default_variables(VariableManager *manager) {
     variable_set_value(manager, "no-emerge", "false");
 }
 
+static void config_set_build(VariableManager *manager, const char *key, const char *value) {
+    if (strcmp(key, "directory") == 0) {
+        size_t len = strlen(value);
+        if (len > 0 && value[len - 1] != '/') {
+            char *dir = build_string("%s/", value);
+            variable_set_value(manager, "BUILD_DIR", dir);
+            free(dir);
+        } else {
+            variable_set_value(manager, "BUILD_DIR", value);
+        }
+    } else if (strcmp(key, "jobs") == 0) {
+        variable_set_value(manager, "build:jobs", value);
+    } else if (strcmp(key, "cc") == 0) {
+        variable_set_value(manager, "build:cc", value);
+    } else if (strcmp(key, "cflags") == 0) {
+        variable_set_value(manager, "build:cflags", value);
+    } else if (strcmp(key, "cxxflags") == 0) {
+        variable_set_value(manager, "build:cxxflags", value);
+    } else if (strcmp(key, "ldflags") == 0) {
+        variable_set_value(manager, "build:ldflags", value);
+    } else if (strcmp(key, "target") == 0) {
+        variable_set_value(manager, "build:target", value);
+    } else if (strcmp(key, "debug") == 0) {
+        variable_set_value(manager, "build:debug", value);
+    }
+}
+
+static void config_set_ymp(VariableManager *manager, const char *key, const char *value) {
+    if (strcmp(key, "use") == 0) {
+        if (strcmp(value, "all") != 0 && value[0] != '\0') {
+            variable_set_value(manager, "build:use", value);
+        }
+    } else if (strcmp(key, "allow-oem") == 0 || strcmp(key, "unblock") == 0 ||
+               strcmp(key, "useragent") == 0 || strcmp(key, "compress") == 0 ||
+               strcmp(key, "no-emerge") == 0 || strcmp(key, "debug") == 0 ||
+               strcmp(key, "verbose") == 0) {
+        variable_set_value(manager, key, value);
+    }
+}
+
+static void load_config_file(VariableManager *manager) {
+    const char *config_path = "/etc/ymp.yaml";
+    const char *destdir = variable_get_value(manager, "DESTDIR");
+    char *scoped = NULL;
+    if (destdir && destdir[0] != '\0' && strcmp(destdir, "/") != 0) {
+        scoped = build_string("%s/etc/ymp.yaml", destdir);
+        if (isfile(scoped)) {
+            config_path = scoped;
+        }
+    }
+    char *data = isfile(config_path) ? readfile(config_path) : NULL;
+    free(scoped);
+    if (!data) {
+        return;
+    }
+    static const char *ymp_keys[] = {
+        "use", "allow-oem", "unblock", "useragent", "compress",
+        "no-emerge", "debug", "verbose", NULL
+    };
+    static const char *build_keys[] = {
+        "directory", "jobs", "cc", "cflags", "cxxflags", "ldflags",
+        "target", "debug", NULL
+    };
+    char *area = yaml_has_area(data, "ymp") ? yaml_get_area(data, "ymp") : NULL;
+    if (area) {
+        for (size_t i = 0; ymp_keys[i]; i++) {
+            char *value = yaml_get_value(area, ymp_keys[i]);
+            if (value) {
+                config_set_ymp(manager, ymp_keys[i], value);
+                free(value);
+            }
+        }
+        free(area);
+    }
+    area = yaml_has_area(data, "build") ? yaml_get_area(data, "build") : NULL;
+    if (area) {
+        for (size_t i = 0; build_keys[i]; i++) {
+            char *value = yaml_get_value(area, build_keys[i]);
+            if (value) {
+                config_set_build(manager, build_keys[i], value);
+                free(value);
+            }
+        }
+        free(area);
+    }
+    free(data);
+}
+
 visible Ymp *ymp_init() {
 #ifdef YMP_GETTEXT
     gettext_init();
@@ -111,6 +200,7 @@ visible Ymp *ymp_init() {
     ymp->manager = operation_manager_new();  // Operation manager.
     ymp->variables = variable_manager_new();
     load_default_variables(ymp->variables);
+    load_config_file(ymp->variables);
     ymp->errors = array_new();
     // Fill private space
     ymp->priv_data = (void *) queue_init();

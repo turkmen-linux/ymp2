@@ -1,8 +1,47 @@
 # Configuration and Runtime Variables
 
-ymp2 stores configuration in memory for the lifetime of a process. Variables
-are set with generic command-line options, or from ympsh scripts with the
-`set` operation, and can be inspected with `get`.
+ymp2 stores variables in memory for the lifetime of a process. Values are
+loaded in this order:
+
+1. Compiled defaults initialized by `ymp_init()`.
+2. Persistent configuration from `/etc/ymp.yaml`.
+3. Generic command-line options or `set` calls in ympsh scripts, which
+   override defaults and configuration-file values.
+
+## Persistent Configuration (`/etc/ymp.yaml`)
+
+If `/etc/ymp.yaml` exists, `ymp_init()` loads the `ymp` and `build` sections
+using the internal YAML parser. When `DESTDIR` is set to a non-`/` root and
+`${DESTDIR}/etc/ymp.yaml` exists, that file is used instead. Values may be
+quoted and may have full-line `#` comments or trailing ` #` comments.
+
+Example:
+
+```yaml
+ymp:
+  use: "foo -bar"
+  no-emerge: true
+  compress: xz
+  verbose: true
+build:
+  directory: /var/tmp/ymp-build
+  jobs: 8
+  cc: clang
+  cflags: "-O2 -g"
+  ldflags: "-Wl,--as-needed"
+```
+
+The following keys are recognized:
+
+| Section | Key | Effect |
+|---|---|---|
+| `ymp` | `use` | Sets `build:use` unless the value is empty or `all` |
+| `ymp` | `allow-oem`, `unblock`, `useragent`, `compress`, `no-emerge`, `debug`, `verbose` | Stored as runtime variables |
+| `build` | `directory` | Sets `BUILD_DIR`, appending `/` when missing |
+| `build` | `jobs` | Sets `build:jobs` |
+| `build` | `cc`, `cxx`, `cflags`, `cxxflags`, `ldflags` | Sets the corresponding `build:*` compiler variables |
+| `build` | `target` | Sets `build:target` |
+| `build` | `debug` | Sets `build:debug` |
 
 ## Generic Command-Line Options
 
@@ -138,7 +177,8 @@ fields are present.
 ## Build Directories
 
 `BUILD_DIR` defaults to `/tmp/ymp-build/` and can be changed with
-`--builddir` or `--build:directory`:
+`--builddir`, `--build:directory`, or `build.directory` in
+`/etc/ymp.yaml`:
 
 ```text
 /tmp/ymp-build/

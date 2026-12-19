@@ -6,8 +6,9 @@ ymp2 is a C implementation of the ymp package manager. The code base is
 split into a reusable `libymp` library, a command-line front end, package
 management operations and dynamically loaded plugins.
 
-The command-line executable installed by Meson is `ymp-cli`. It can also run
-an ympsh script passed as its first argument.
+The command-line executable installed by Meson is `ymp-cli`, with `ymp` and
+`ympsh` entry-point symlinks. It can also run an ympsh script passed as its
+first argument, and `ympsh` with no arguments starts the interactive shell.
 
 ## Project Structure
 
@@ -47,8 +48,9 @@ an ympsh script passed as its first argument.
   `debian`, `extract`, `fetch`, `hello`, `httpd` and `sandbox`.
 
 - **data**: Runtime resources embedded into the binaries or installed with
-  the package, including `ympbuild-header.sh`, `debian-names.yaml`, the bash
-  completion file, MIME/desktop files and `ymp.pc.in`.
+  the package, including `ympbuild-header.sh`, `debian-names.yaml`, helper
+  scripts (`ympstrap`, `gcc-ymp`, `g++-ymp`, `git-ymp`), the bash completion
+  file, MIME/desktop files and `ymp.pc.in`.
 
 - **po**: gettext translation sources (`ymp.pot` and `tr.po`).
 
