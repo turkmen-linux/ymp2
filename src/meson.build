@@ -10,18 +10,19 @@ foreach ops : run_command('find', 'operations','-type','f',check:true).stdout().
     ctx_c += '  '+name+'_init(manager);\n'
 endforeach
 ctx_c += '}\n\n'
-run_command('cc', '../data/urcc.c', '-o', meson.current_build_dir()+'/urcc', check:true)
+run_command('cc', '../data/scripts/urcc.c', '-o', meson.current_build_dir()+'/urcc', check:true)
 foreach data : run_command('find', '../data','-type','f', '-iname', '*.sh', '-o', '-iname', '*.txt', '-o', '-iname', 'debian-names.yaml', check:true).stdout().strip().split('\n')
-    name = data.substring(8).replace('.','_').replace('-','_')
+    resname = data.split('/')[-1]
+    name = resname.replace('.','_').replace('-','_')
     ctx_c += run_command(meson.current_build_dir()+'/urcc', data, name).stdout().strip()+'\n'
 endforeach
 
 ctx_c += '#include <string.h>\n'
 ctx_c += '__attribute__((section(".resource"))) char* resource(const char* name){\n'
-foreach data : run_command('find', '../data','-type','f', '-iname', '*.sh', '-o', '-iname', '*.txt', '-o', '-iname', 'debian-names.yaml', check:true).stdout().strip().split('\n')
-    name = data.substring(8).replace('.','_').replace('-','_')
-    data = data.substring(7)
-    ctx_c += '    if(strcmp(name, ":'+data+'") == 0) {\n'
+foreach data : run_command('find', '../data','-type', 'f', '-iname', '*.sh', '-o', '-iname', '*.txt', '-o', '-iname', 'debian-names.yaml', check:true).stdout().strip().split('\n')
+    resname = data.split('/')[-1]
+    name = resname.replace('.','_').replace('-','_')
+    ctx_c += '    if(strcmp(name, ":/'+resname+'") == 0) {\n'
     ctx_c += '        return (char*)'+name+';\n' 
     ctx_c += '    }\n'
 endforeach

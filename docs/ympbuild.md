@@ -167,7 +167,7 @@ functions directly on the host.
 
 ## Build Environment
 
-The generated header (from `data/ympbuild-header.sh`) sets and exports:
+The generated header (from `data/scripts/ympbuild-header.sh`) sets and exports:
 
 - `DESTDIR` — packaging output directory
 - `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `LDFLAGS` — compiler settings

@@ -1,6 +1,6 @@
 # Yerli ve Milli Package manager
 
-![ymp logo](data/application-x-ymp.svg)
+![ymp logo](data/assets/application-x-ymp.svg)
 
 ymp is a package manager for Turkish, written in C. It provides package
 installation, repository management, package building, bootstrap, a small

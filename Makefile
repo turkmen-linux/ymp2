@@ -23,7 +23,7 @@ pot:
 	    rm -f $$file ; \
 	    mv $$file.new $$file ; \
 	done
-	sed -f data/fix-turkish.sed -i po/tr.po
+	sed -f data/scripts/fix-turkish.sed -i po/tr.po
 
 
 test:
