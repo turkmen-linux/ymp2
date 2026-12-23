@@ -76,6 +76,12 @@ Error handling helpers are declared in `include/utils/error.h`
 
 Additional public utility APIs include:
 
+- `int sysconf_run(char **args)` and
+  `int sysconf_run_phase(const char *phase, char **args)` in
+  `include/utils/sysconf.h` — run executable hooks from
+  `${DESTDIR}/etc/sysconf.d/` with the current `OPERATION` value or with a
+  package lifecycle phase such as `preinst`, `postinst`, `prerm` or
+  `postrm`. Both honor `no-sysconf` / `ignore-sysconf` and the root check.
 - `int run_args_silent(char *args[])` in `include/utils/process.h` —
   behaves like `run_args()`, but redirects the child's standard output and
   standard error to `/dev/null`.

@@ -171,10 +171,14 @@ Options:
 - `--ignore-quarantine` — skip quarantine validation after installation and
   during per-package sync (a warning is printed); packages are still
   synchronized into `${DESTDIR}`.
+- `--ignore-sysconf` — skip sysconf hook execution (`preinst` and
+  `postinst` phases).
 
 When repositories are configured and `--ignore-dependency` is not set, the
-virtual `@sys.base` group is scheduled before requested packages. After
-installation, quarantine is validated and
+virtual `@sys.base` group is scheduled before requested packages. Before
+installation, sysconf hooks are run with `OPERATION=preinst`; after a
+successful installation (unless `--download-only` was given), they are run
+with `OPERATION=postinst`. After installation, quarantine is validated and
 synchronized, and `ldconfig` is run when `DESTDIR` is `/` and the process is
 root. Local package dependencies are also resolved recursively unless
 `--ignore-dependency` is set.
@@ -223,8 +227,11 @@ ymp-cli list --digraph package-name
 ### `remove`
 
 Removes the named packages and any installed packages that depend on them
-(reverse dependency resolution). Files, symlinks and metadata listed for
-each package are deleted, and empty parent directories are pruned.
+(reverse dependency resolution). Sysconf hooks are run with
+`OPERATION=prerm` before removal and `OPERATION=postrm` afterward. Files,
+symlinks and metadata listed for each package are deleted, empty parent
+directories are pruned, and `${DESTDIR}${STORAGE}/sysconf/<package>` state
+directories are removed with the metadata.
 
 Options:
 
@@ -234,6 +241,8 @@ Options:
   database records.
 - `--without-metadata` — keep file, link and metadata records while removing
   payload files.
+- `--ignore-sysconf` — skip sysconf hook execution (`prerm` and `postrm`
+  phases).
 - `--unsafe` — also target all installed packages marked `unsafe: true`; it
   can be used with no package arguments.
 
@@ -384,8 +393,9 @@ the matching terminator. See [ympshell.md](ympshell.md) for script syntax.
 ### `sysconf`
 
 Runs executable files in `${DESTDIR}/etc/sysconf.d/`. It does nothing if
-the user is not root or `--no-sysconf` is set. For a non-root `DESTDIR`,
-hooks are run inside `chroot DESTDIR`. See [sysconf.md](sysconf.md).
+the user is not root or `--no-sysconf` / `--ignore-sysconf` is set. For a
+non-root `DESTDIR`, hooks are run inside `chroot DESTDIR`. See
+[sysconf.md](sysconf.md).
 
 ### `dialog`
 

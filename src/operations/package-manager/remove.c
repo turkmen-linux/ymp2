@@ -17,6 +17,8 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+#include <utils/sysconf.h>
+
 // Only remove package-relative paths that contain no ".." components.
 static bool remove_path_is_safe(const char *path) {
     if (!path || path[0] == '\0' || path[0] == '/') {
@@ -179,6 +181,13 @@ static int remove_package(Package *pi) {
             perror("Failed to remove metadata");
             error_add(_("Failed to remove package metadata.\n"));
         }
+        char *sysconf_path = build_string("%s/%s/sysconf/%s", destdir, STORAGE, pi->name);
+        if (sysconf_path) {
+            if (isdir(sysconf_path)) {
+                remove_all(sysconf_path);
+            }
+            free(sysconf_path);
+        }
     }
     free(files_path);
     free(links_path);
@@ -220,6 +229,8 @@ static void collect_unsafe_packages(array *names) {
 
 static int remove_main(char **args) {
     int status = 0;
+    // Run package lifecycle hooks (OPERATION=prerm) before removing.
+    sysconf_run_phase("prerm", args);
     array *targets = array_new();
     if (get_bool("unsafe")) {
         collect_unsafe_packages(targets);
@@ -246,6 +257,7 @@ static int remove_main(char **args) {
         jobs_unref(j);
         resolve_end(NULL);
     }
+    sysconf_run_phase("postrm", args);
     for (size_t r = 0; r < count; r++) {
         free(names[r]);
     }
@@ -265,6 +277,7 @@ void remove_init(OperationManager *manager) {
     help_add_parameter(op.help, "--without-files", _("do not remove files from filesystem"));
     help_add_parameter(op.help, "--unsafe", _("remove all unsafe packages"));
     help_add_parameter(op.help, "--without-metadata", _("do not remove package database records"));
+    help_add_parameter(op.help, "--ignore-sysconf", _("disable sysconf triggers"));
     help_add_string(op.help, _("PACKAGE... : packages to remove"));
     op.call = (callback) remove_main;
     operation_register(manager, op);

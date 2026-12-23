@@ -271,6 +271,7 @@ void bootstrap_init(OperationManager *manager) {
     help_add_parameter(op.help, "--mirror", _("bootstrap mirror uri"));
     help_add_parameter(op.help, "--no-emerge", _("use binary packages"));
     help_add_parameter(op.help, "--no-sysconf", _("disable sysconf triggers"));
+    help_add_parameter(op.help, "--ignore-sysconf", _("disable sysconf triggers"));
     op.call = (callback) bootstrap_main;
     operation_register(manager, op);
 }

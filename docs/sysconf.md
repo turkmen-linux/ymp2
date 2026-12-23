@@ -12,7 +12,8 @@ sudo ymp-cli sysconf
 ```
 
 It is a no-op when the process is not running as root or when the
-`no-sysconf` variable is set (for example with `--no-sysconf`).
+`no-sysconf` or `ignore-sysconf` variable is set (for example with
+`--no-sysconf` or `--ignore-sysconf`).
 
 ## Hook Discovery and State
 
@@ -46,6 +47,23 @@ The `chroot` executable is resolved from `PATH` with fallbacks to
 
 A non-zero hook status is logged as a warning and processing continues with
 the remaining hooks.
+
+## Package Lifecycle Hooks
+
+`install` and `remove` invoke the sysconf hooks for package lifecycle
+phases, forwarding the phase through the `OPERATION` environment variable:
+
+- `preinst` — before `install` starts.
+- `postinst` — after a successful `install` (not for `--download-only`).
+- `prerm` — before `remove` starts.
+- `postrm` — after `remove` completes.
+
+The `preinst` and `postrm` phases run hooks that are already present in
+`${DESTDIR}/etc/sysconf.d/`; a package's own sysconf file is not available
+during those phases because it is installed/removed as part of the package.
+Passing `--ignore-sysconf` (or `--no-sysconf`) to `install` or `remove`
+skips these lifecycle hooks. When package metadata is removed, its state
+directory `${DESTDIR}${STORAGE}/sysconf/<package>` is deleted as well.
 
 ## Bootstrap Integration
 

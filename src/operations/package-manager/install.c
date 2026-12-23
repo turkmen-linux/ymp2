@@ -19,6 +19,8 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+#include <utils/sysconf.h>
+
 static int download_cb(Package *p, int num) {
     Repository *r = (Repository *) p->repo;
     if (!p->repo) {
@@ -146,6 +148,9 @@ static int install_main(char **args) {
         return 1;
     }
 
+    // Run package lifecycle hooks (OPERATION=preinst) before installing.
+    sysconf_run_phase("preinst", args);
+
     // Only load repositories when a package name, upgrade or empty request
     // needs them. Installing local package files alone must work without a
     // configured repository and without recording an empty-repository error.
@@ -242,6 +247,9 @@ static int install_main(char **args) {
             error_add(_("Failed to run ldconfig.\n"));
         }
     }
+    if (status == 0 && !get_bool("download-only")) {
+        sysconf_run_phase("postinst", args);
+    }
 
 install_main_free:
 
@@ -269,6 +277,7 @@ void install_init(OperationManager *manager) {
     help_add_parameter(op.help, "--download-only", _("download packages without installation"));
     help_add_parameter(op.help, "--ignore-quarantine", _("disable quarantine validation"));
     help_add_parameter(op.help, "--upgrade", _("upgrade installed packages"));
+    help_add_parameter(op.help, "--ignore-sysconf", _("disable sysconf triggers"));
     help_add_string(op.help, _("PACKAGE... : packages to install"));
     operation_register(manager, op);
 }
