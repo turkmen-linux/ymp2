@@ -99,23 +99,14 @@ static char *cr_trim_copy(const char *start, const char *end) {
     if (!start) {
         return strdup("");
     }
-    if (!end) {
-        end = start + strlen(start);
-    }
-    while (start < end &&
-           (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n')) {
-        start++;
-    }
-    while (end > start &&
-           (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) {
-        end--;
-    }
-    size_t len = (size_t) (end - start);
-    char *ret = calloc(len + 1, sizeof(char));
-    if (!ret) {
+    size_t len = end ? (size_t) (end - start) : strlen(start);
+    char *tmp = calloc(len + 1, sizeof(char));
+    if (!tmp) {
         return NULL;
     }
-    memcpy(ret, start, len);
+    memcpy(tmp, start, len);
+    char *ret = strip(tmp);
+    free(tmp);
     return ret;
 }
 

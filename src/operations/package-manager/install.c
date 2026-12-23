@@ -70,17 +70,6 @@ static int install_local_cb(Package *p, int num) {
 
 static array *scheduled = NULL;
 
-static bool package_name_installed(const char *name) {
-    if (!name) {
-        return false;
-    }
-    char *destdir = variable_get_value(global->variables, "DESTDIR");
-    char *meta = build_string("%s/%s/metadata/%s.yaml", destdir, STORAGE, name);
-    bool installed = isfile(meta);
-    free(meta);
-    return installed;
-}
-
 static bool install_schedule(char *name, jobs *download_jobs, jobs *install_jobs) {
     if (isfile(name)) {
         Package *p = package_new();
@@ -96,7 +85,9 @@ static bool install_schedule(char *name, jobs *download_jobs, jobs *install_jobs
         bool ok = true;
         if (!get_bool("ignore-dependency")) {
             for (size_t i = 0; p->dependencies && p->dependencies[i]; i++) {
-                if (package_name_installed(p->dependencies[i])) {
+                Package dep = { 0 };
+                dep.name = p->dependencies[i];
+                if (package_is_installed(&dep)) {
                     continue;
                 }
                 if (!install_schedule(p->dependencies[i], download_jobs, install_jobs)) {

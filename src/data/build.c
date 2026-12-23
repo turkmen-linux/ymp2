@@ -14,7 +14,6 @@
 #include <data/build.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <utils/archive.h>
 #include <utils/error.h>
@@ -695,15 +694,6 @@ static void generate_links_files(const char *path) {
 static char *metadata_vars[] = { "name", "version", "description", "release", NULL };
 static char *source_arrs[] = { "depends", "makedepends", "arch", "provides", "replaces", "source", "group", NULL };
 
-static char *getArch() {
-    struct utsname buffer;
-    errno = 0;
-    if (uname(&buffer) < 0) {
-        perror("uname");
-    }
-    return strdup(buffer.machine);
-}
-
 static void generate_metadata(ympbuild *ymp, bool is_source) {
     // Create a new array to hold the metadata lines
     array *a = array_new();
@@ -737,9 +727,7 @@ static void generate_metadata(ympbuild *ymp, bool is_source) {
 
     // If not a source, add package-specific metadata
     if (!is_source) {
-        char *arch = getArch();
-        char *arch_line = build_string("    arch: %s\n", arch ? arch : "");
-        free(arch);
+        char *arch_line = build_string("    arch: %s\n", ARCH);
         if (arch_line) {
             array_add(a, arch_line);
             free(arch_line);

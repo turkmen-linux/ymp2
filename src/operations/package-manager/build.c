@@ -47,10 +47,9 @@ static bool dependency_installed(const char *name) {
     if (!name || strlen(name) == 0 || name[0] == '@') {
         return true;
     }
-    char *meta = build_string("%s/%s/metadata/%s.yaml", get_value("DESTDIR"), STORAGE, name);
-    bool installed = isfile(meta);
-    free(meta);
-    return installed;
+    Package dep = { 0 };
+    dep.name = name;
+    return package_is_installed(&dep);
 }
 
 static bool dependency_in_repository(Repository **repos, const char *name, bool is_source) {

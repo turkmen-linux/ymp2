@@ -589,51 +589,16 @@ free_package_load_from_installed:
 }
 
 visible bool package_is_installed(Package *pkg) {
-    char *destdir = variable_get_value(global->variables, "DESTDIR");
-    char *meta = build_string("%s/%s/metadata/%s.yaml", destdir, STORAGE, pkg->name);
-    bool is_package = isfile(meta);
-    if (is_package) {
-        // check update available
-        Package *pi = package_new();
-        if (!pi) {
-            free(meta);
-            return false;
-        }
-        pi->is_virtual = true;
-        char *manifest = readfile(meta);
-        if (!manifest) {
-            package_unref(pi);
-            free(meta);
-            return false;
-        }
-        char *ymp_data = yaml_get_area(manifest, "ymp");
-        if (!ymp_data) {
-            package_unref(pi);
-            free(manifest);
-            free(meta);
-            return false;
-        }
-        char *data = NULL;
-        if (yaml_has_area(ymp_data, "package")) {
-            data = yaml_get_area(ymp_data, "package");
-        } else if (yaml_has_area(ymp_data, "source")) {
-            data = yaml_get_area(ymp_data, "source");
-        } else {
-            warning(_("Metadata is invalid for package: %s\n"), pkg->name);
-            package_unref(pi);
-            free(ymp_data);
-            free(manifest);
-            free(meta);
-            return false;
-        }
-        if (!data) {
-            package_unref(pi);
-            free(ymp_data);
-            free(manifest);
-            free(meta);
-            return false;
-        }
-        package_load_from_metadata(pi, data, false);  // load virtual installed package
+    if (!pkg || !pkg->name) {
+        return false;
+    }
+    Package *pi = package_new();
+    if (!pi) {
+        return false;
+    }
+    pi->is_virtual = true;
+    bool is_package = false;
+    if (package_load_from_installed(pi, pkg->name)) {
         debug("%s %s %d == %s %d\n", pkg->name,
               pi->version ? pi->version : "", pi->release,
               pkg->version ? pkg->version : "", pkg->release);
@@ -644,11 +609,7 @@ visible bool package_is_installed(Package *pkg) {
             is_package = (pi->version && strcmp(pi->version, pkg->version) == 0 &&
                           pi->release == pkg->release);
         }
-        // cleanup
-        package_unref(pi);
-        free(ymp_data);
-        free(manifest);
     }
-    free(meta);
+    package_unref(pi);
     return is_package;
 }

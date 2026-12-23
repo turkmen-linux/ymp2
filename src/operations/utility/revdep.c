@@ -68,12 +68,6 @@ static int lib_compare(const void *a, const void *b) {
     return strcmp(*(const char *const *) a, *(const char *const *) b);
 }
 
-static void sort_strings(array *arr) {
-    if (arr->size > 1) {
-        qsort(arr->data, arr->size, sizeof(char *), lib_compare);
-    }
-}
-
 static void libs_add_dir(const char *dir) {
     debug("collect libraries: %s\n", dir);
     char **files = find(dir);
@@ -103,7 +97,7 @@ static void libs_build(void) {
         }
     }
     array_uniq(installed_libs);
-    sort_strings(installed_libs);
+    array_sort(installed_libs);
 }
 
 static bool lib_installed(const char *lib) {

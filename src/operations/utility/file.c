@@ -3,53 +3,25 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/operations.h>
 #include <core/ymp.h>
-#include <sys/stat.h>
 #include <utils/archive.h>
 #include <utils/error.h>
 #include <utils/file.h>
 #include <utils/string.h>
 
-static const char *path_basename(const char *path) {
-    if (!path) {
-        return "";
-    }
-    const char *end = path + strlen(path);
-    while (end > path && end[-1] == '/') {
-        end--;
-    }
-    const char *base = end;
-    while (base > path && base[-1] != '/') {
-        base--;
-    }
-    static char name[PATH_MAX];
-    size_t len = (size_t) (end - base);
-    if (len >= sizeof(name)) {
-        len = sizeof(name) - 1;
-    }
-    memcpy(name, base, len);
-    name[len] = '\0';
-    return name;
-}
-
-static bool path_exists(const char *path) {
-    struct stat st;
-    return path && lstat(path, &st) == 0;
-}
-
-static bool path_is_directory(const char *path) {
-    struct stat st;
-    return path && lstat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
 static char *file_target_path(const char *source, const char *dest, bool multiple) {
-    if (path_is_directory(dest)) {
-        const char *base = path_basename(source);
-        return build_string("%s/%s", dest, base);
+    if (isdir(dest)) {
+        char *copy = strdup(source ? source : "");
+        if (!copy) {
+            return NULL;
+        }
+        char *base = basename(copy);
+        char *ret = build_string("%s/%s", dest, base);
+        free(copy);
+        return ret;
     }
     if (multiple) {
         return NULL;
@@ -67,7 +39,7 @@ static int file_copy(char **args) {
     }
     bool multiple = count > 2;
     const char *dest = args[count - 1];
-    if (multiple && !path_is_directory(dest)) {
+    if (multiple && !isdir(dest)) {
         error_add(_("Destination is not a directory.\n"));
         return 1;
     }
@@ -75,7 +47,7 @@ static int file_copy(char **args) {
     int status = 0;
     for (size_t i = 0; i < limit; i++) {
         const char *source = args[i];
-        if (!path_exists(source)) {
+        if (!isexists(source)) {
             continue;
         }
         char *target = file_target_path(source, dest, multiple);
@@ -85,7 +57,7 @@ static int file_copy(char **args) {
             continue;
         }
         bool ok;
-        if (path_is_directory(source)) {
+        if (isdir(source)) {
             ok = copy_directory(source, target);
         } else {
             ok = copy_file(source, target);
@@ -111,7 +83,7 @@ static int file_move(char **args) {
     }
     bool multiple = count > 2;
     const char *dest = args[count - 1];
-    if (multiple && !path_is_directory(dest)) {
+    if (multiple && !isdir(dest)) {
         error_add(_("Destination is not a directory.\n"));
         return 1;
     }
@@ -119,7 +91,7 @@ static int file_move(char **args) {
     int status = 0;
     for (size_t i = 0; i < limit; i++) {
         const char *source = args[i];
-        if (!path_exists(source)) {
+        if (!isexists(source)) {
             continue;
         }
         char *target = file_target_path(source, dest, multiple);
@@ -142,7 +114,7 @@ static int file_move(char **args) {
 static int file_remove(char **args) {
     int status = 0;
     for (size_t i = 0; args && args[i]; i++) {
-        if (!path_exists(args[i])) {
+        if (!isexists(args[i])) {
             continue;
         }
         if (!remove_all(args[i])) {
