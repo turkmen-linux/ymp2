@@ -224,9 +224,9 @@ static bool archive_symlink_target_is_safe(const char *entry_path, const char *t
     return true;
 }
 
-// Check whether a path is inside a binary directory such as bin, sbin or
-// libexec at any directory level in the archive.
-static bool archive_path_is_bindir(const char *path) {
+// Check whether a path is inside a binary or library directory such as bin,
+// sbin, libexec, lib, lib32, lib64 or libx32 at any directory level.
+static bool archive_path_needs_exec_perm(const char *path) {
     if (!path) {
         return false;
     }
@@ -244,7 +244,11 @@ static bool archive_path_is_bindir(const char *path) {
             size_t len = (size_t) (p - start);
             if ((len == 3 && strncmp(start, "bin", 3) == 0) ||
                 (len == 4 && strncmp(start, "sbin", 4) == 0) ||
-                (len == 7 && strncmp(start, "libexec", 7) == 0)) {
+                (len == 7 && strncmp(start, "libexec", 7) == 0) ||
+                (len == 3 && strncmp(start, "lib", 3) == 0) ||
+                (len == 5 && strncmp(start, "lib32", 5) == 0) ||
+                (len == 5 && strncmp(start, "lib64", 5) == 0) ||
+                (len == 6 && strncmp(start, "libx32", 6) == 0)) {
                 return true;
             }
         }
@@ -387,8 +391,8 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
             fclose(file);
             if (data->preserve_perm) {
                 chmod(target_file, perm);
-            } else if (archive_path_is_bindir(entry_path)) {
-                chmod(target_file, 0744);
+            } else if (archive_path_needs_exec_perm(entry_path)) {
+                chmod(target_file, 0755);
             } else {
                 chmod(target_file, 0644);
             }

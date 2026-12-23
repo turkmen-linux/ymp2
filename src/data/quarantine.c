@@ -266,6 +266,9 @@ static int quarantine_validate_links(const char *name) {
         if (line[offset] == '\0') {
             continue;
         }
+        // Split the link path from its target before validating the path so
+        // ".." components in relative targets do not reject valid links.
+        line[offset] = '\0';
         // Reject link entries with unsafe source paths before reading the target.
         if (!quarantine_path_is_safe(line)) {
             status = 1;
@@ -273,8 +276,6 @@ static int quarantine_validate_links(const char *name) {
         }
         memset(actual_link, 0, sizeof(actual_link));
         memset(link_target, 0, sizeof(link_target));
-        // Build link target
-        line[offset] = '\0';
         // Build actual_link
         snprintf(actual_link, sizeof(actual_link), "%s%s", rootfs_path, line);
         ssize_t rc = readlink(actual_link, link_target, sizeof(link_target) - 1);
