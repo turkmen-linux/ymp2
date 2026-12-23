@@ -99,6 +99,64 @@ visible bool gpg_add_key(const char *path, const char *name) {
     return status;
 }
 
+// Return true when sig starts with a detached signature packet (binary or
+// armored). Inline signed messages begin with compressed/one-pass/literal
+// packets instead and must be verified without a separate payload argument.
+static bool gpg_is_detached_signature(const char *sig) {
+    FILE *f = fopen(sig, "rb");
+    if (!f) {
+        return false;
+    }
+    unsigned char buf[64];
+    size_t n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    if (n == 0) {
+        return false;
+    }
+    unsigned char ctb = buf[0];
+    if ((ctb & 0x80) && !(ctb & 0x40)) {
+        // Old-format OpenPGP packet header: tag 2 is a signature packet.
+        if (((ctb >> 2) & 0x0f) == 2) {
+            return true;
+        }
+    } else if (ctb == 0xc2) {
+        // New-format signature packet (tag 2).
+        return true;
+    }
+    static const char armored[] = "-----BEGIN PGP SIGNATURE-----";
+    return n >= sizeof(armored) - 1 &&
+           memcmp(buf, armored, sizeof(armored) - 1) == 0;
+}
+
+static bool gpg_files_equal(const char *a, const char *b) {
+    FILE *fa = fopen(a, "rb");
+    FILE *fb = fopen(b, "rb");
+    if (!fa || !fb) {
+        if (fa) {
+            fclose(fa);
+        }
+        if (fb) {
+            fclose(fb);
+        }
+        return false;
+    }
+    bool equal = true;
+    unsigned char ba[4096];
+    unsigned char bb[4096];
+    while (equal) {
+        size_t na = fread(ba, 1, sizeof(ba), fa);
+        size_t nb = fread(bb, 1, sizeof(bb), fb);
+        if (na != nb || memcmp(ba, bb, na) != 0) {
+            equal = false;
+        } else if (na == 0) {
+            break;
+        }
+    }
+    fclose(fa);
+    fclose(fb);
+    return equal;
+}
+
 visible bool verify_file(const char *path, const char *keyring) {
     if (get_bool("ignore-gpg")) {
         return true;
@@ -112,10 +170,36 @@ visible bool verify_file(const char *path, const char *keyring) {
 
     char sig[PATH_MAX];
     snprintf(sig, sizeof(sig), "%s.gpg", path);
+    if (!isfile(sig)) {
+        return false;
+    }
 
     char *gpg = which("gpg");
-    char *args[] = { gpg, "--homedir", gpgdir, "--trust-model", "always", "--no-default-keyring", "--keyring", (char *) keyring, "--quiet", "--verify", sig, (char *) path, NULL };
-    bool status = (0 == run_args(args));
+    if (gpg_is_detached_signature(sig)) {
+        char *args[] = { gpg, "--homedir", gpgdir, "--trust-model", "always", "--no-default-keyring", "--keyring", (char *) keyring, "--quiet", "--verify", sig, (char *) path, NULL };
+        bool status = (0 == run_args(args));
+        free(gpg);
+        return status;
+    }
+    // Inline signed message (legacy repository format): decrypt/verify it to a
+    // temporary file, then require the verified payload to match the downloaded
+    // index so a valid signature cannot be paired with different content.
+    char *tmp = build_string("%s.verify.XXXXXX", path);
+    if (!tmp) {
+        free(gpg);
+        return false;
+    }
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        free(tmp);
+        free(gpg);
+        return false;
+    }
+    close(fd);
+    char *args[] = { gpg, "--homedir", gpgdir, "--trust-model", "always", "--no-default-keyring", "--keyring", (char *) keyring, "--quiet", "--batch", "--yes", "--decrypt", "--output", tmp, sig, NULL };
+    bool status = (0 == run_args(args)) && gpg_files_equal(path, tmp);
+    unlink(tmp);
+    free(tmp);
     free(gpg);
     return status;
 }
