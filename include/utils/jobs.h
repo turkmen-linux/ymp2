@@ -36,6 +36,7 @@ typedef struct {
     int finished;           /**< Track the number of finished jobs. */
     int total;              /**< Total number of jobs added to the manager. */
     pthread_cond_t cond;    /**< Condition variable for signaling job completion. */
+    pthread_mutex_t lock;   /**< Protects shared job state. */
     bool failed;            /**< is Jobs failed */
     bool fail_stop;          /**< Stop all Jobs when one fails */
 } jobs;
@@ -67,7 +68,8 @@ void jobs_add(jobs* j, callback call, void* ctx, void* args, ...);
  * @brief Run the jobs in the job manager.
  *
  * This function executes the jobs in the job manager, respecting the
- * parallelism constraints.
+ * parallelism constraints. Worker threads update the shared failure and
+ * completion counters under the job manager's lock.
  *
  * @param j Pointer to the job manager.
  */

@@ -27,42 +27,49 @@ typedef struct {
 #define BUFFER_SIZE 1024 * 1024
 
 static void serve_file(int client_fd, FILE *file, size_t fsize, size_t start, size_t end) {
-    (void) end;
     char *buffer = calloc(1, BUFFER_SIZE);
     if (!buffer) {
         return;
     }
-    int bytesRead = 0;
-    // send header
-    const char *header = "HTTP/1.1 200 OK\n"
-                         "Content-Type: text/plain\n";
-    if (swrite(client_fd, header) < 0) {
+    // Clamp the requested [start, end] range to the file size.
+    size_t to_send = start < fsize ? fsize - start : 0;
+    if (to_send > 0 && end >= start && end < fsize) {
+        size_t range = end - start + 1;
+        if (range < to_send) {
+            to_send = range;
+        }
+    }
+    // Use 206 when the response covers only part of the file.
+    bool partial = start > 0 || (end > 0 && end + 1 < fsize);
+    const char *status = partial ? "HTTP/1.1 206 Partial Content\n" : "HTTP/1.1 200 OK\n";
+    if (swrite(client_fd, status) < 0 ||
+        swrite(client_fd, "Content-Type: application/octet-stream\n") < 0 ||
+        swrite(client_fd, "Accept-Ranges: bytes\n") < 0) {
         free(buffer);
         return;
     }
-    // send size
-    char *msg = build_string("Content-Length: %ld\n\n", fsize);
+    char *msg = build_string("Content-Length: %zu\n\n", to_send);
     if (!msg) {
         free(buffer);
         return;
     }
-    if (fcntl(client_fd, F_GETFD) < 0) {
-        free(msg);
-        free(buffer);
-        return;
-    }
-    if (swrite(client_fd, msg) < 0) {
+    if (fcntl(client_fd, F_GETFD) < 0 || swrite(client_fd, msg) < 0) {
         free(msg);
         free(buffer);
         return;
     }
     free(msg);
-    // go start bit
-    if (fsize > start) {
-        fseek(file, start, SEEK_SET);
+    if (start > 0 && start < fsize) {
+        fseek(file, (long) start, SEEK_SET);
     }
-    // send content
-    while ((bytesRead = fread(buffer, 1, BUFFER_SIZE, file)) > 0) {
+    // Send exactly Content-Length bytes, reaching EOF or the range limit.
+    size_t remaining = to_send;
+    while (remaining > 0) {
+        size_t chunk = remaining > BUFFER_SIZE ? BUFFER_SIZE : remaining;
+        size_t bytesRead = fread(buffer, 1, chunk, file);
+        if (bytesRead == 0) {
+            break;
+        }
         if (fcntl(client_fd, F_GETFD) < 0) {
             free(buffer);
             return;
@@ -70,8 +77,37 @@ static void serve_file(int client_fd, FILE *file, size_t fsize, size_t start, si
         if (write(client_fd, buffer, bytesRead) < 0) {
             break;
         }
+        remaining -= bytesRead;
     }
     free(buffer);
+}
+
+// Escape HTML metacharacters before inserting user-controlled names into the
+// generated directory listing.
+static char *html_escape(const char *text) {
+    array *out = array_new();
+    if (!out || !text) {
+        if (out) {
+            array_unref(out);
+        }
+        return text ? strdup(text) : strdup("");
+    }
+    for (size_t i = 0; text[i]; i++) {
+        const char *rep = NULL;
+        switch (text[i]) {
+        case '&': rep = "&amp;"; break;
+        case '<': rep = "&lt;"; break;
+        case '>': rep = "&gt;"; break;
+        case '"': rep = "&quot;"; break;
+        case '\'': rep = "&#39;"; break;
+        default: break;
+        }
+        char one[2] = { text[i], '\0' };
+        array_add(out, rep ? rep : one);
+    }
+    char *ret = array_get_string(out);
+    array_unref(out);
+    return ret ? ret : strdup("");
 }
 
 static void list_directory(int client_fd, const char *dir_path, const char *serve) {
@@ -94,7 +130,10 @@ static void list_directory(int client_fd, const char *dir_path, const char *serv
                        "</head>";
 
     // Start HTML response
-    char *msg = build_string("<html>%s<body><h1>Directory Listing for /%s</h1><ul>\n", head, dir_path + strlen(serve));
+    // Escape the displayed directory path to prevent HTML injection.
+    char *escaped_dir = html_escape(dir_path + strlen(serve));
+    char *msg = build_string("<html>%s<body><h1>Directory Listing for /%s</h1><ul>\n", head, escaped_dir ? escaped_dir : "");
+    free(escaped_dir);
     if (!msg) {
         closedir(dir);
         return;
@@ -122,7 +161,14 @@ static void list_directory(int client_fd, const char *dir_path, const char *serv
             for (skip = 0; file_link[skip + 1] && file_link[skip] == '/' && file_link[skip + 1] == '/'; skip++) {
             }
         }
-        char *msg = build_string("<br>%s<a href=\"%s\">%s</a></li>\n", em, file_link + skip, entry->d_name);
+        // Escape both the visible name and the href attribute value.
+        char *escaped_name = html_escape(entry->d_name);
+        char *escaped_link = html_escape(file_link + skip);
+        char *msg = build_string("<br>%s<a href=\"%s\">%s</a></li>\n", em,
+                                 escaped_link ? escaped_link : "",
+                                 escaped_name ? escaped_name : "");
+        free(escaped_name);
+        free(escaped_link);
         free(file_link);
         if (!msg) {
             closedir(dir);
@@ -156,9 +202,6 @@ static void list_directory(int client_fd, const char *dir_path, const char *serv
 // literal 0.0.0.0 entry (or *) allows every client.
 static bool client_allowed(int client_fd) {
     const char *allow = variable_get_value(y->variables, "allow");
-    if (!allow || allow[0] == '\0') {
-        return true;
-    }
     struct sockaddr_in peer;
     socklen_t len = sizeof(peer);
     if (getpeername(client_fd, (struct sockaddr *) &peer, &len) != 0) {
@@ -168,8 +211,9 @@ static bool client_allowed(int client_fd) {
     if (!inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip))) {
         return false;
     }
-    if (strstr(allow, "0.0.0.0")) {
-        return true;
+    // With no explicit allow-list, only loopback clients may connect.
+    if (!allow || allow[0] == '\0') {
+        return peer.sin_addr.s_addr == htonl(INADDR_LOOPBACK);
     }
     char *copy = strdup(allow);
     if (!copy) {
@@ -179,7 +223,8 @@ static bool client_allowed(int client_fd) {
     char *save = NULL;
     for (char *token = strtok_r(copy, ", ;", &save); token;
          token = strtok_r(NULL, ", ;", &save)) {
-        if (strcmp(token, ip) == 0 || strcmp(token, "*") == 0) {
+        if (strcmp(token, ip) == 0 || strcmp(token, "*") == 0 ||
+            strcmp(token, "0.0.0.0") == 0) {
             allowed = true;
             break;
         }
@@ -270,6 +315,16 @@ static void *handle_client(void *arg) {
         info("404 not found\n");
         goto write_response;
     }
+    // Ensure the resolved request path is the served root or one of its
+    // children, preventing traversal outside the served directory.
+    size_t serve_len = strlen(serve_path);
+    bool inside_serve = (serve_len == 1 && serve_path[0] == '/') ||
+        (strncmp(path, serve_path, serve_len) == 0 &&
+         (path[serve_len] == '\0' || path[serve_len] == '/'));
+    if (!inside_serve) {
+        res = "HTTP/1.1 403 Forbidden\n\n";
+        goto write_response;
+    }
     // check path is valid
     info(_("GET: %s\n"), path);
     if (isfile(path)) {
@@ -322,7 +377,6 @@ static int httpd(char **args) {
         server_address = variable_get_value(y->variables, "address");
     }
     struct sockaddr_in addr;
-    int addrlen = sizeof(addr);
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         print(_("Error opening socket\n"));
@@ -353,7 +407,11 @@ static int httpd(char **args) {
     }
     info(_("Server listening %s:%d\n"), server_address, port);
     while (true) {
-        int client_fd = accept(fd, (struct sockaddr *) &addr, (socklen_t *) &addrlen);
+        socklen_t len = sizeof(addr);
+        int client_fd = accept(fd, (struct sockaddr *) &addr, &len);
+        if (client_fd < 0) {
+            continue;
+        }
         int *pclient = calloc(1, sizeof(int));
         if (!pclient) {
             close(client_fd);
@@ -367,6 +425,8 @@ static int httpd(char **args) {
             free(pclient);
             continue;
         }
+        // Detach the client thread so it is reclaimed automatically when done.
+        pthread_detach(th);
     }
     return 0;
 }

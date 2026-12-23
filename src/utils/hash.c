@@ -12,11 +12,13 @@
 #define BUFFER_SIZE 8196
 #define OPENSSL_API_COMPAT
 
+// Compute a hex digest (MD5 by default, or SHA1/SHA256/SHA512 based on type)
+// for the file at path. Returns an allocated string or NULL on error.
 visible char *calculate_hash(int type, const char *path) {
     debug("calculate hash: %d %s\n", type, path);
     unsigned char buffer[BUFFER_SIZE];
     unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int md_len;
+    unsigned int md_len = 0;
     char hashstring[EVP_MAX_MD_SIZE * 2 + 1] = "";
 
     // https://pragmaticjoe.gitlab.io/posts/2015-02-09-how-to-generate-a-sha1-hash-in-c
@@ -56,7 +58,12 @@ visible char *calculate_hash(int type, const char *path) {
     }
 
     while ((byte = read(fd, buffer, sizeof(buffer))) > 0) {
-        EVP_DigestUpdate(mdctx, buffer, byte);
+        // Propagate OpenSSL failures instead of hashing incomplete data.
+        if (EVP_DigestUpdate(mdctx, buffer, (size_t) byte) != 1) {
+            EVP_MD_CTX_destroy(mdctx);
+            close(fd);
+            return NULL;
+        }
         memset(buffer, 0, BUFFER_SIZE);
     }
     if (byte < 0) {
@@ -66,10 +73,15 @@ visible char *calculate_hash(int type, const char *path) {
         return NULL;
     }
 
-    EVP_DigestFinal_ex(mdctx, digest, &md_len);
+    if (EVP_DigestFinal_ex(mdctx, digest, &md_len) != 1 || md_len > EVP_MAX_MD_SIZE) {
+        EVP_MD_CTX_destroy(mdctx);
+        close(fd);
+        return NULL;
+    }
     EVP_MD_CTX_destroy(mdctx);
     close(fd);
-    EVP_cleanup();
+    // Note: no global EVP_cleanup() call here; it is thread-unsafe and
+    // deprecated, and contexts are released individually above.
     for (unsigned int i = 0; i < md_len; i++) {
         snprintf(&hashstring[i * 2], sizeof(hashstring) - (i * 2), "%02x", (unsigned int) digest[i]);
     }

@@ -20,7 +20,8 @@ visible void set_gpg_repicent(char *repicent) {
 }
 
 visible bool gpg_sign_file(const char *path) {
-    if (!isfile(path)) {
+    // Require an existing file and a configured recipient before signing.
+    if (!path || !gpg_repicent || gpg_repicent[0] == '\0' || !isfile(path)) {
         return false;
     }
     char *sig = build_string("%s.gpg", path);
@@ -37,18 +38,28 @@ visible bool gpg_sign_file(const char *path) {
 }
 
 visible bool gpg_export_file(const char *path) {
-    if (isfile(path)) {
+    // Require a destination path and a configured key identity.
+    if (!path || !gpg_repicent || gpg_repicent[0] == '\0') {
         return false;
     }
     char *gpg = which("gpg");
-    char *args[] = { gpg, "--armor", "--export", "-o", gpg_repicent, (char *) path, NULL };
+    if (!gpg) {
+        return false;
+    }
+    // The output path follows -o; the recipient/key identity is the export
+    // argument (the previous argument order caused gpg to treat them wrongly).
+    char *args[] = { gpg, "--batch", "--yes", "--armor", "--export", "-o",
+                     (char *) path, gpg_repicent, NULL };
     bool status = (0 == run_args(args));
     free(gpg);
     return status;
 }
 
 visible bool gpg_add_key(const char *path, const char *name) {
-    if (!path || !name || !isfile(path) || !endswith(path, ".asc")) {
+    // The key name becomes a file name under the trusted keyring directory.
+    if (!path || !name || name[0] == '\0' || strchr(name, '/') != NULL ||
+        strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ||
+        !isfile(path) || !endswith(path, ".asc")) {
         return false;
     }
     char *destdir = get_value("DESTDIR");
@@ -92,7 +103,8 @@ visible bool verify_file(const char *path, const char *keyring) {
     if (get_bool("ignore-gpg")) {
         return true;
     }
-    if (!isfile(path)) {
+    // Both the signed file and keyring path are required for verification.
+    if (!path || !keyring || !isfile(path)) {
         return false;
     }
     char gpgdir[PATH_MAX];

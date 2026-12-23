@@ -5,6 +5,7 @@
 #include <core/ymp.h>
 #include <data/build.h>
 
+// Build a package source/binary tree from the given ympbuild path.
 int main(int argc, char *argv[]) {
     // Check if the user provided a path as an argument
     (void) ymp_init();
@@ -13,6 +14,7 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    // Enable verbose debug logging while running the build.
     logger_set_status(DEBUG, true);
 
     const char *path = argv[1];

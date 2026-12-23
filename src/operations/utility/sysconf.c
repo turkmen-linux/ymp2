@@ -16,6 +16,9 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+// Run executable hook scripts from <DESTDIR>/etc/sysconf.d either directly
+// (when DESTDIR is "/") or chrooted into the target root. Hooks run in a
+// forked child with a clean environment so parent state stays untouched.
 static int sysconf_main(char **args) {
     (void) args;
     if (geteuid() != 0 || get_bool("no-sysconf")) {
@@ -23,6 +26,8 @@ static int sysconf_main(char **args) {
     }
     const char *destdir = get_value("DESTDIR");
     char *sysconfdir = build_string("%s/etc/sysconf.d/", destdir);
+    // Collect regular hook files (ignoring hidden entries) and create their
+    // per-hook state directories.
     array *hooks = array_new();
     char **entries = listdir(sysconfdir);
     for (size_t i = 0; entries && entries[i]; i++) {
@@ -45,16 +50,20 @@ static int sysconf_main(char **args) {
     }
     free(entries);
     free(sysconfdir);
+    // Copy the hook names out as an owned array, then release the wrapper.
     size_t hook_count = 0;
     char **hook_names = array_get(hooks, &hook_count);
     array_unref(hooks);
 
+    // Flush before forking so buffered output is not duplicated in the child.
     fflush(NULL);
     pid_t pid = fork();
     if (pid == 0) {
+        // Child: provide a predictable environment for hook scripts.
         clear_env();
         setenv("PATH", "/sbin:/bin:/usr/sbin:/usr/bin", 1);
         setenv("OPERATION", get_value("OPERATION"), 1);
+        // Resolve chroot to an absolute binary when targeting another rootfs.
         bool in_chroot = strcmp(destdir, "/") != 0;
         char *chroot_cmd = in_chroot ? which("chroot") : NULL;
         if (chroot_cmd && !strchr(chroot_cmd, '/')) {
@@ -90,8 +99,10 @@ static int sysconf_main(char **args) {
         }
         free(trigger);
         free(chroot_cmd);
-        exit(0);
+        // Exit the forked child without running parent atexit handlers.
+        _exit(0);
     }
+    // Parent: wait for the hook runner and release the copied name list.
     int status = 0;
     if (pid > 0) {
         waitpid(pid, &status, 0);
@@ -106,6 +117,7 @@ static int sysconf_main(char **args) {
     return 1;
 }
 
+// Register the "sysconf" operation.
 void sysconf_init(OperationManager *manager) {
     Operation op;
     op.name = "sysconf";

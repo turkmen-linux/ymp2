@@ -10,11 +10,14 @@
 #include <utils/file.h>
 #include <utils/string.h>
 
+// Match process names that belong to ymp frontends.
 static bool is_ymp_process(const char *name) {
     return name && (iseq(name, "ymp") || iseq(name, "ymp-cli") ||
                     iseq(name, "ympsh"));
 }
 
+// Scan /proc and send SIGTERM to other ymp processes, skipping PID 1, this
+// process, and its parent.
 static int kill_main(char **args) {
     (void) args;
     char **entries = listdir("/proc");
@@ -26,6 +29,7 @@ static int kill_main(char **args) {
     for (size_t i = 0; entries[i]; i++) {
         char *end = NULL;
         long pid = strtol(entries[i], &end, 10);
+        // Skip non-numeric /proc entries and protected PIDs.
         if (!end || *end != '\0' || pid <= 1 ||
             pid == (long) self || pid == (long) parent) {
             free(entries[i]);
@@ -52,6 +56,7 @@ static int kill_main(char **args) {
     return 0;
 }
 
+// Register the "kill" operation.
 void kill_init(OperationManager *manager) {
     Operation op;
     memset(&op, 0, sizeof(op));

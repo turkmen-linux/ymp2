@@ -15,6 +15,7 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+// Print detailed metadata for one package, including dependencies and groups.
 static void dump_info(Package *pi) {
     if (pi->is_source) {
         color_print(BOLD, COLOR_CYAN, "source:\n");
@@ -49,6 +50,7 @@ static void dump_info(Package *pi) {
     color_print(NORMAL, COLOR_DEFAULT, "\n");
 }
 
+// Print every package in repo whose name matches arg; returns true if any.
 static bool print_info(Repository *repo, const char *arg) {
     bool ret = false;
     for (size_t j = 0; j < repo->package_count; j++) {
@@ -56,7 +58,8 @@ static bool print_info(Repository *repo, const char *arg) {
         if (pi == NULL) {
             continue;
         }
-        if (strcmp(pi->name, arg) == 0) {
+        // Skip malformed entries whose name was not loaded.
+        if (pi->name && strcmp(pi->name, arg) == 0) {
             dump_info(pi);
             ret = true;
         }
@@ -64,6 +67,8 @@ static bool print_info(Repository *repo, const char *arg) {
     return ret;
 }
 
+// Find a package preferring the installed copy, then repositories. Sets
+// *owned when the result must be released with package_unref().
 static Package *info_find_package(const char *name, Repository **repos, bool *owned) {
     Package *pkg = package_new();
     if (pkg && package_load_from_installed(pkg, name)) {
@@ -85,6 +90,8 @@ static Package *info_find_package(const char *name, Repository **repos, bool *ow
     return NULL;
 }
 
+// Depth-first dependency walk: append dependencies before the package itself
+// (post-order) so output lists leaf requirements first. `seen` prevents cycles.
 static void info_collect_deps(const char *name, Repository **repos, array *seen, array *out) {
     if (!name || array_has(seen, name)) {
         return;
@@ -103,6 +110,8 @@ static void info_collect_deps(const char *name, Repository **repos, array *seen,
     array_add(out, name);
 }
 
+// Find installed packages that depend on target and recurse into their own
+// reverse dependencies, using `seen` to avoid repeated work.
 static void info_collect_revdeps(const char *target, array *seen, array *out) {
     char *destdir = get_value("DESTDIR");
     char *metadata = build_string("%s/%s/metadata", destdir, STORAGE);
@@ -140,6 +149,7 @@ static void info_collect_revdeps(const char *target, array *seen, array *out) {
     free(metadata);
 }
 
+// Print array items space-separated on one line.
 static void info_print_names(array *names) {
     size_t len = 0;
     char **items = array_get(names, &len);
@@ -151,6 +161,7 @@ static void info_print_names(array *names) {
     print("\n");
 }
 
+// Handle --deps / --revdeps modes for one or more package names.
 static int info_graph(char **args) {
     bool deps = get_bool("deps");
     bool revdeps = get_bool("revdeps");
@@ -178,6 +189,8 @@ static int info_graph(char **args) {
     return 0;
 }
 
+// Show info for each argument from repositories first, falling back to
+// installed metadata for names not found in a repository.
 static int info_main(char **args) {
     if (get_bool("quiet")) {
         return 0;
@@ -222,6 +235,7 @@ info_installed:
     return 0;
 }
 
+// Register the "info" operation and its CLI options.
 void info_init(OperationManager *manager) {
     Operation op;
     op.name = "info";

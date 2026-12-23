@@ -6,12 +6,15 @@
 #include <utils/file.h>
 #include <utils/string.h>
 
+// Demonstrate loading repository indexes from a file and from inline data,
+// then querying package metadata and downloading a package.
 int main(int argc, char **argv) {
     (void) argc;
     (void) argv;
     Ymp *ymp = ymp_init();
     (void) ymp;
 
+    // Write a small index.yaml and load it through the file-based API.
     Repository *repo = repository_new();
     char *index = "index:\n"
                   "  address: http://example.com/$uri\n"
@@ -33,6 +36,7 @@ int main(int argc, char **argv) {
         printf("%s %d\n", pkgs[i]->name, pkgs[i]->is_source);
     }
 
+    // Load a second repository directly from an in-memory YAML string.
     Repository *repo2 = repository_new();
     char *index2 = "index:\n"
                    "  address: https://gitlab.com/turkman/packages/binary-repo/-/raw/master/$uri\n"

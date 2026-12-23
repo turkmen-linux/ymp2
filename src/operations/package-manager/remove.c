@@ -17,6 +17,27 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+// Only remove package-relative paths that contain no ".." components.
+static bool remove_path_is_safe(const char *path) {
+    if (!path || path[0] == '\0' || path[0] == '/') {
+        return false;
+    }
+    const char *p = path;
+    while (*p) {
+        while (*p == '/') {
+            p++;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        if (p - start == 2 && start[0] == '.' && start[1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void purge_empty_directories(const char *path) {
     char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", path);
@@ -73,7 +94,8 @@ static int remove_package(Package *pi) {
             while (line_len > 0 && line[line_len - 1] == '\n') {
                 line[--line_len] = '\0';
             }
-            if (strlen(line) <= 40) {
+            // Skip malformed or unsafe manifest entries.
+            if (strlen(line) <= 40 || !remove_path_is_safe(line + 41)) {
                 continue;
             }
             // remove files
@@ -97,7 +119,8 @@ static int remove_package(Package *pi) {
             while (line[offset] && line[offset] != ' ') {
                 offset++;
             }
-            if (line[offset] == '\0') {
+            // Skip unsafe link targets as well as malformed lines.
+            if (line[offset] == '\0' || !remove_path_is_safe(line)) {
                 continue;
             }
             line[offset] = '\0';

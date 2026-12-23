@@ -16,7 +16,8 @@ visible void error_fn(array *error, int status) {
     char **errs = array_get(error, &len);
     for (i = 0; i < len; i++) {
         if (errs[i] != NULL) {
-            print_fn(NULL, NULL, 0, ERROR, errs[i]);
+            // Print the stored message as data, not as a format string.
+            print_fn(NULL, NULL, 0, ERROR, "%s", errs[i]);
         }
         free(errs[i]);
     }
@@ -27,6 +28,10 @@ visible void error_fn(array *error, int status) {
     }
 }
 visible void error(int status) {
+    // Error reporting requires an initialized global application context.
+    if (!global) {
+        return;
+    }
     error_fn(global->errors, status);
 }
 
@@ -38,6 +43,10 @@ visible void error_add_fn(array *error, const char *message) {
 }
 
 visible void error_add(const char *message) {
+    // Ignore errors recorded before initialization or with no message.
+    if (!global || !message) {
+        return;
+    }
     error_add_fn(global->errors, message);
 }
 

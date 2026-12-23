@@ -58,6 +58,10 @@ visible void operation_manager_unref(OperationManager *manager) {
 }
 
 Operation visible get_operation_by_name(OperationManager *manager, const char *name) {
+    // Return an empty operation when lookup arguments are invalid.
+    if (!manager || !name) {
+        return (Operation) { 0 };
+    }
     for (size_t i = 0; i < manager->length; i++) {
         if (strcmp(manager->operations[i].name, name) == 0) {
             return manager->operations[i];
@@ -135,6 +139,11 @@ int visible operation_main(OperationManager *manager, const char *name, void *ar
     set_value("OPERATION", "");
     (void) umask(u);
     priv->running = false;
+    // Recorded errors must produce a non-zero exit status even if the
+    // operation itself did not return a positive error code.
+    if (status <= 0 && has_error()) {
+        status = 1;
+    }
     if (status > 0 && has_error()) {
         error(status);
     }

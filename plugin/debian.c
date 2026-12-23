@@ -17,11 +17,14 @@
 static VariableManager *vars;
 static Ymp *ymp_instance;
 
+// CLI boolean options are stored as "true"/"false" variables.
 static bool flag_enabled(const char *name) {
     char *value = variable_get_value(vars, name);
     return value && strcmp(value, "true") == 0;
 }
 
+// Prefer --target, then --output, and finally fall back to the current
+// directory. Returns either the variable value or the supplied cwd buffer.
 static const char *get_target_dir(char *buffer, size_t size) {
     char *target = variable_get_value(vars, "target");
     if (!target || strlen(target) == 0) {
@@ -45,6 +48,7 @@ static int deb_fn(char **args) {
     }
     int status = 0;
 
+    // Each flag is independent and processes all positional arguments.
     if (flag_enabled("extract")) {
         for (size_t i = 0; args[i]; i++) {
             if (!deb_extract(args[i], target)) {
@@ -71,6 +75,7 @@ static int deb_fn(char **args) {
             free(name);
         }
     }
+    // --install implies --convert; converted packages are installed below.
     if (flag_enabled("install")) {
         variable_set_value(vars, "convert", "true");
     }
@@ -82,6 +87,8 @@ static int deb_fn(char **args) {
                 continue;
             }
             if (flag_enabled("install")) {
+                // Install the converted package without emerge/build support,
+                // optionally allowing unsafe packages when requested.
                 variable_set_value(vars, "no-emerge", "true");
                 if (flag_enabled("unsafe")) {
                     variable_set_value(vars, "allow-unsafe", "true");
@@ -97,6 +104,7 @@ static int deb_fn(char **args) {
     return status;
 }
 
+// Register the "debian" operation and its CLI options.
 visible void plugin_init(Ymp *ymp) {
     vars = ymp->variables;
     ymp_instance = ymp;

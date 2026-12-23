@@ -6,6 +6,9 @@
 
 extern char **environ;
 static char **environ_save;
+
+// Clear the process environment while preserving PATH (or installing a
+// sensible default) so child commands such as compilers can still be found.
 visible void clear_env() {
     const char *old_path = getenv("PATH");
     char *path = old_path ? strdup(old_path) : NULL;
@@ -14,6 +17,8 @@ visible void clear_env() {
     free(path);
 }
 
+// Snapshot the current environment into owned strings. Replaces any previous
+// snapshot so repeated save_env() calls do not leak memory.
 visible void save_env() {
     if (environ_save) {
         for (size_t i = 0; environ_save[i]; i++) {
@@ -39,6 +44,7 @@ visible void save_env() {
     environ_save = ret;
 }
 
+// Restore the saved environment array and hand ownership back to environ.
 visible void restore_env() {
     if (environ_save) {
         environ = environ_save;

@@ -18,6 +18,8 @@ static pthread_mutex_t p_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 static void gui_progress_draw(void);
 
+// Render one progress bar row: title, message, bar, size counters and
+// percentage. total == 0 means the total size is not known.
 static void draw_progress_bar(WINDOW *w, int y, const char *title, const char *msg, size_t done, size_t total) {
     int w_w, w_h;
     getmaxyx(w, w_h, w_w);
@@ -33,6 +35,7 @@ static void draw_progress_bar(WINDOW *w, int y, const char *title, const char *m
         mvwprintw(w, y + 1, 2, "%s", msg);
     }
 
+    // Reserve space for the counter/percentage text on the right.
     int bar_w = w_w - 28;
     int filled = 0;
     int pct = 0;
@@ -67,6 +70,8 @@ static void draw_progress_bar(WINDOW *w, int y, const char *title, const char *m
     }
 }
 
+// Register a new progress bar and return its slot index. Lazily initializes
+// the GUI on the first bar.
 visible int gui_progress_add(const char *id, const char *title, const char *msg, size_t total) {
     if (!id)
         return -1;
@@ -84,6 +89,7 @@ visible int gui_progress_add(const char *id, const char *title, const char *msg,
         return -1;
     }
 
+    // A zero total is normalized to 100 so percentage math stays safe.
     if (total == 0)
         total = 100;
 
@@ -104,6 +110,7 @@ visible int gui_progress_add(const char *id, const char *title, const char *msg,
     return -1;
 }
 
+// Update a bar identified by its caller-provided string id and redraw.
 visible void gui_progress_update(const char *id, size_t done, size_t total) {
     if (!id)
         return;
@@ -121,6 +128,7 @@ visible void gui_progress_update(const char *id, size_t done, size_t total) {
     pthread_mutex_unlock(&p_mutex);
 }
 
+// Free a bar slot by id and refresh (or tear down the GUI when idle).
 visible void gui_progress_remove(const char *id) {
     if (!id)
         return;
@@ -149,6 +157,8 @@ visible void gui_progress_remove(const char *id) {
     pthread_mutex_unlock(&p_mutex);
 }
 
+// Draw all active progress bars, resizing/recreating the window as needed.
+// The mutex protects both the bar array and the shared ncurses window.
 static void gui_progress_draw(void) {
     if (!initialized) {
         return;
@@ -177,6 +187,7 @@ static void gui_progress_draw(void) {
     int h = active_count * bar_h + 4;
     int w = 60;
 
+    // Clamp to the terminal while keeping a small margin when possible.
     int screen_w, screen_h;
     getmaxyx(stdscr, screen_h, screen_w);
     if (w > screen_w)
@@ -188,6 +199,7 @@ static void gui_progress_draw(void) {
     if (h > screen_h)
         h = screen_h;
 
+    // Skip drawing on terminals too small for a readable bar window.
     if (w < 30 || h < 8) {
         if (p_win) {
             delwin(p_win);
@@ -197,6 +209,7 @@ static void gui_progress_draw(void) {
         return;
     }
 
+    // Recreate a centered window whenever layout or dimensions changed.
     int x = (screen_w - w) / 2;
     int y = (screen_h - h) / 2;
 

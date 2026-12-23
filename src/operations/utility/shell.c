@@ -8,6 +8,8 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+// Execute script files in order, stopping at the first failure. With no file
+// argument, start the interactive interpreter instead.
 static int shell_fn(char **args) {
     if (!args || !args[0]) {
         return run_interactive_shell();
@@ -30,6 +32,7 @@ static int shell_fn(char **args) {
     return status;
 }
 
+// Register the "shell" (sh) operation.
 void shell_init(OperationManager *manager) {
     Operation op;
     op.name = "shell";

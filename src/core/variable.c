@@ -29,6 +29,10 @@ visible VariableManager *variable_manager_new() {
 }
 
 visible void variable_manager_unref(VariableManager *variables) {
+    // Allow safe cleanup of partially initialized managers.
+    if (!variables) {
+        return;
+    }
     YmpVariable *vars = (YmpVariable *) variables->priv_data;
     for (size_t i = 0; i < variables->length; i++) {
         free(vars[i].value);
@@ -39,7 +43,8 @@ visible void variable_manager_unref(VariableManager *variables) {
 }
 
 static void variable_set_value_fn(VariableManager *variables, const char *name, const char *value, bool read_only) {
-    if (!variables) {
+    // Reject missing arguments before touching variable storage.
+    if (!variables || !name || !value) {
         print(_("Invalid VariableManager.\n"));
         return;
     }
@@ -85,7 +90,9 @@ void visible variable_set_value_read_only(VariableManager *variables, const char
 }
 
 visible char *variable_get_value(VariableManager *variables, const char *name) {
-    if (!variables) {
+    // Return an empty string for invalid lookups so callers can use the result
+    // directly in string operations.
+    if (!variables || !name) {
         print(_("Invalid VariableManager\n"));
         return "";
     }

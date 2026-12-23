@@ -1,11 +1,13 @@
 #ifndef _string
 #define _string
 #include <ctype.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <utils/array.h>
@@ -15,6 +17,10 @@
 extern char *resource(const char *path);
 
 visible char *readfile(const char *path) {
+    // Avoid dereferencing a missing path in the resource handling below.
+    if (!path) {
+        return NULL;
+    }
     if (strlen(path) > 2) {
         if (path[0] == ':' && path[1] == '/') {
             char *res = resource(path);
@@ -146,9 +152,15 @@ visible char *trim(const char *content) {
         const char *next_line = strchr(line, '\n');
         size_t line_len = next_line ? (size_t) (next_line - line) : strlen(line);
 
-        if (line_len > n) {
-            memcpy(result + res_idx, line + n, line_len - n);
-            res_idx += line_len - n;
+        // Only remove up to n leading spaces that actually exist on this line,
+        // so short or blank lines are not overwritten from beyond line_len.
+        size_t cut = 0;
+        while (cut < n && cut < line_len && line[cut] == ' ') {
+            cut++;
+        }
+        if (line_len > cut) {
+            memcpy(result + res_idx, line + cut, line_len - cut);
+            res_idx += line_len - cut;
         }
 
         if (next_line) {
@@ -309,6 +321,10 @@ visible char *str_replace(const char *str, const char *oldSub, const char *newSu
 }
 
 visible char **split(const char *data, const char *f) {
+    // Reject missing input or delimiter to avoid NULL dereferences.
+    if (!data || !f) {
+        return NULL;
+    }
     if (strlen(data) == 0) {
         char **ret = calloc(1, sizeof(char *));
         return ret;
@@ -387,20 +403,39 @@ visible char *generate_uuid() {
     if (!ret) {
         return NULL;
     }
-    size_t j = 0;
-    srand(time(NULL));
-    for (size_t i = 0; i < 8; i++) {
-        ret[j++] = alphabet[rand() % 16];
-    }
-    ret[j++] = '-';
-    for (size_t k = 0; k < 3; k++) {
-        for (size_t i = 0; i < 4; i++) {
-            ret[j++] = alphabet[rand() % 16];
+    // Prefer the OS CSPRNG for UUIDs, falling back to rand() only if it is
+    // unavailable.
+    unsigned char bytes[16];
+    int fd = open("/dev/urandom", O_RDONLY);
+    bool ok = false;
+    if (fd >= 0) {
+        size_t got = 0;
+        while (got < sizeof(bytes)) {
+            ssize_t n = read(fd, bytes + got, sizeof(bytes) - got);
+            if (n <= 0) {
+                break;
+            }
+            got += (size_t) n;
         }
-        ret[j++] = '-';
+        close(fd);
+        ok = got == sizeof(bytes);
     }
-    for (size_t i = 0; i < 12; i++) {
-        ret[j++] = alphabet[rand() % 16];
+    if (!ok) {
+        for (size_t i = 0; i < sizeof(bytes); i++) {
+            bytes[i] = (unsigned char) (rand() & 0xff);
+        }
+    }
+    // Set the UUID version (4) and variant bits per RFC 4122.
+    bytes[6] = (unsigned char) ((bytes[6] & 0x0f) | 0x40);
+    bytes[8] = (unsigned char) ((bytes[8] & 0x3f) | 0x80);
+    size_t j = 0;
+    // Render as lowercase hex with hyphens after bytes 4, 6, 8, and 10.
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) {
+            ret[j++] = '-';
+        }
+        ret[j++] = alphabet[bytes[i] >> 4];
+        ret[j++] = alphabet[bytes[i] & 0x0f];
     }
     return ret;
 }

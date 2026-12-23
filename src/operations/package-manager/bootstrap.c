@@ -16,6 +16,8 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+// Resolve a path relative to a mirror URI, supporting the "$uri" placeholder
+// form and avoiding a duplicate slash when joining base and suffix.
 static char *bootstrap_uri_for(const char *base, const char *rel) {
     if (!base) {
         return strdup(rel ? rel : "");
@@ -41,6 +43,7 @@ static char *bootstrap_uri_for(const char *base, const char *rel) {
     return ret;
 }
 
+// Locate chroot even when PATH does not include the sbin directories.
 static char *find_chroot_binary(void) {
     char *chroot = which("chroot");
     if (!chroot) {
@@ -59,6 +62,8 @@ static char *find_chroot_binary(void) {
     return chroot;
 }
 
+// Create a minimal target rootfs, populate its package store, install base
+// packages, and optionally install user-requested packages and run sysconf.
 static int bootstrap_main(char **args) {
     if (geteuid() != 0) {
         error_add(_("You must be root!\n"));
@@ -82,6 +87,7 @@ static int bootstrap_main(char **args) {
         }
         free(os_release);
     }
+    // Abort with the collected validation errors before modifying the target.
     error(2);
 
     char *repo = strdup(mirror);
@@ -92,6 +98,7 @@ static int bootstrap_main(char **args) {
     bool changed_no_sysconf = false;
     info(_("Creating bootstrap.\n"));
 
+    // Create standard virtual filesystem mount points and package storage.
     const char *basedir[] = { "dev", "sys", "proc", "run", NULL };
     for (size_t i = 0; basedir[i]; i++) {
         char *dir = build_string("%s/%s", rootfs, basedir[i]);
@@ -119,6 +126,8 @@ static int bootstrap_main(char **args) {
     chmod(gpgdir, 0700);
     free(gpgdir);
 
+    // Suppress sysconf during intermediate installs; it is run at the end if
+    // it was not explicitly disabled by the user.
     set_bool("no-sysconf", true);
     changed_no_sysconf = true;
 
@@ -130,6 +139,7 @@ static int bootstrap_main(char **args) {
     }
     free(resolv);
 
+    // Seed the target's repository configuration and restricted path list.
     char *sources_file = build_string("%s/sources.list.d/main", storage);
     char *repo_line = build_string("%s\n", repo);
     writefile(sources_file, repo_line);
@@ -159,6 +169,7 @@ static int bootstrap_main(char **args) {
     }
     free(restricted_file);
 
+    // Fetch and import the repository signing key when mirror provides one.
     char *key_url = bootstrap_uri_for(repo, "ymp-index.yaml.asc");
     char *key_file = build_string("%s/tmp/main.asc", rootfs);
     if (fetch(key_url, key_file)) {
@@ -174,6 +185,7 @@ static int bootstrap_main(char **args) {
     free(key_file);
     free(key_url);
 
+    // Force a repository refresh for bootstrap, then restore the prior flag.
     bool previous_update = get_bool("update");
     set_bool("update", true);
     char *repo_args[] = { NULL };
@@ -184,6 +196,7 @@ static int bootstrap_main(char **args) {
         goto bootstrap_free;
     }
 
+    // Install a minimal base system and verify each package was materialized.
     char *base_packages[] = { "busybox", "base-files", "glibc", NULL };
     status = operation_main(global->manager, "install", base_packages);
     if (status == 0) {
@@ -206,6 +219,7 @@ static int bootstrap_main(char **args) {
         goto bootstrap_free;
     }
 
+    // Refresh the dynamic linker cache inside the new rootfs if available.
     char *ldconfig = build_string("%s/sbin/ldconfig", rootfs);
     if (access(ldconfig, X_OK) == 0) {
         char *chroot = find_chroot_binary();
@@ -224,6 +238,7 @@ static int bootstrap_main(char **args) {
         }
     }
 
+    // Restore the user's sysconf setting and run it once at the end.
     set_bool("no-sysconf", original_no_sysconf);
     changed_no_sysconf = false;
     if (!original_no_sysconf) {
@@ -234,6 +249,7 @@ static int bootstrap_main(char **args) {
     }
 
 bootstrap_free:
+    // Always restore flags and free temporary paths on both success and error.
     if (changed_no_sysconf) {
         set_bool("no-sysconf", original_no_sysconf);
     }
@@ -243,6 +259,7 @@ bootstrap_free:
     return status;
 }
 
+// Register the "bootstrap" operation and its CLI options.
 void bootstrap_init(OperationManager *manager) {
     Operation op;
     memset(&op, 0, sizeof(op));

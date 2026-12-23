@@ -5,12 +5,14 @@
 #include <core/ymp.h>
 #include <data/dependency.h>
 
+// Resolve and print the dependency list for a package name (default "mesa").
 int main(int argc, char *argv[]) {
     (void) ymp_init();
     char *pkg = "mesa";
     if (argc > 1) {
         pkg = argv[1];
     }
+    // Load repositories, resolve dependencies recursively, then print names.
     Repository **repos = resolve_begin();
     Package **resolved = resolve_dependency(pkg);
     if (!resolved) {

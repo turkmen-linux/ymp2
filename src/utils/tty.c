@@ -10,6 +10,7 @@ static struct termios orig_termios;
 static bool has_orig_termios = false;
 static bool raw_mode_enabled = false;
 
+// Restore the terminal settings saved by setup_terminos() if raw mode is on.
 visible void disable_raw_mode(void) {
     if (!has_orig_termios || !raw_mode_enabled) {
         return;
@@ -18,6 +19,7 @@ visible void disable_raw_mode(void) {
     raw_mode_enabled = false;
 }
 
+// Switch stdin to raw mode, remembering success in raw_mode_enabled.
 visible void enable_raw_mode(void) {
     if (!has_orig_termios || raw_mode_enabled) {
         return;
@@ -29,6 +31,8 @@ visible void enable_raw_mode(void) {
         raw_mode_enabled = true;
     }
 }
+// Save the original terminal attributes and configure a semi-raw mode with
+// canonical input/signals still enabled. Non-TTY stdin is a no-op success.
 visible int setup_terminos() {
     if (!isatty(STDIN_FILENO)) {
         return 0;

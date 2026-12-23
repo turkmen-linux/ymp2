@@ -5,8 +5,8 @@
 
 int main(int argc, char *argv[]) {
     // Check for the correct number of arguments
-    if (argc != 5) {
-        fprintf(stderr, "Usage: %s <file_to_sign> <export_path> <signed_file> <keyring_path>\n", argv[0]);
+    if (argc != 6) {
+        fprintf(stderr, "Usage: %s <file_to_sign> <export_path> <signed_file> <keyring_path> <recipient>\n", argv[0]);
         return EXIT_FAILURE;
     }
 

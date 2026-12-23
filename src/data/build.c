@@ -164,11 +164,16 @@ visible int ympbuild_check(char *ympfile) {
         char *envs[] = { "PATH=/usr/bin:/usr/sbin:/bin:/sbin/", NULL };
         execve(args[0], args, envs);
         _exit(1);
-    } else {
+    } else if (pid > 0) {
+        // Parent: wait for the checker and propagate its exit status.
         int status = 0;
-        (void) waitpid(pid, &status, 0);
+        if (waitpid(pid, &status, 0) < 0) {
+            return 1;
+        }
         return status;
     }
+    // fork() failed; report a non-zero status instead of falling through.
+    return 1;
 }
 
 static void sandbox_build(ympbuild *ymp) {
@@ -190,8 +195,10 @@ static void sandbox_build(ympbuild *ymp) {
         "/lib32", "/libx32", "/var", NULL
 
     };
+    // Expose host system directories read-only so build steps can use tools
+    // and headers without being able to modify the host.
     for (size_t i = 0; dirs[i]; i++) {
-        sandbox_configure_bind(handle, dirs[i], dirs[i]);
+        sandbox_configure_bind_ro(handle, dirs[i], dirs[i]);
     }
 
     sandbox_configure_bind(handle, ymp->path, ymp->path);
@@ -241,11 +248,16 @@ visible int ympbuild_run_function(ympbuild *ymp, const char *name) {
         free(envs[0]);
         free(envs[1]);
         _exit(1);
-    } else {
+    } else if (pid > 0) {
+        // Parent: restore terminal state while the build function runs.
         disable_raw_mode();
         int status = 0;
         (void) waitpid(pid, &status, 0);
         return status;
+    } else {
+        // fork() failed after raw mode was enabled.
+        disable_raw_mode();
+        return 1;
     }
 }
 
@@ -285,12 +297,17 @@ static void binary_process(const char *path) {
             char *envs[] = { "PATH=/usr/bin:/usr/sbin:/bin:/sbin", NULL };
             execve(objcopy, cmd, envs);
             _exit(1);
-        } else {
+        } else if (pid > 0) {
+            // Parent: report wait or child-exit failures without aborting the
+            // rest of the binary processing loop.
             int status = 0;
-            (void) waitpid(pid, &status, 0);
-            if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+            if (waitpid(pid, &status, 0) < 0) {
+                warning(_("Failed to wait for strip: %s\n"), inodes[i]);
+            } else if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
                 warning(_("Failed to strip: %s\n"), inodes[i]);
             }
+        } else {
+            warning(_("Failed to start strip for: %s\n"), inodes[i]);
         }
         free(objcopy);
         free(inodes[i]);
@@ -332,6 +349,51 @@ static bool path_in_restricted_list(const char *rel) {
     return restricted;
 }
 
+// Check whether a relative symlink target climbs above the package root.
+// The starting depth is derived from the link's location inside the package.
+static bool build_symlink_target_escapes(const char *rel, const char *target) {
+    if (!target || target[0] == '/') {
+        return true;
+    }
+    int depth = -1;
+    for (const char *p = rel; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        while (*p && *p != '/') {
+            p++;
+        }
+        depth++;
+    }
+    if (depth < 0) {
+        depth = 0;
+    }
+    for (const char *p = target; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        size_t len = (size_t) (p - start);
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (--depth < 0) {
+                return true;
+            }
+        } else if (!(len == 1 && start[0] == '.')) {
+            depth++;
+        }
+    }
+    return false;
+}
+
 static bool check_filesystem_safety(const char *path) {
     if (get_bool("unsafe")) {
         return true;
@@ -361,8 +423,9 @@ static bool check_filesystem_safety(const char *path) {
             char *target = sreadlink(inodes[i]);
             if (!target) {
                 ok = false;
-            } else if (target[0] == '/') {
-                char *msg = build_string(_("Absolute path symlink is not allowed:\n    /%s => %s\n"), rel, target);
+            } else if (target[0] == '/' ||
+                       build_symlink_target_escapes(rel, target)) {
+                char *msg = build_string(_("Unsafe symlink target is not allowed:\n    /%s => %s\n"), rel, target);
                 error_add(msg);
                 free(msg);
                 ok = false;
@@ -402,12 +465,44 @@ static void fetch_progress_cb(const char *url, size_t downloaded, size_t total, 
     gui_progress_update(id, downloaded, total);
 }
 
+// Validate a source entry as a relative path without ".." components.
+static bool source_path_is_safe(const char *path) {
+    if (!path || path[0] == '\0' || path[0] == '/') {
+        return false;
+    }
+    const char *p = path;
+    while (*p) {
+        while (*p == '/') {
+            p++;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        if (p - start == 2 && start[0] == '.' && start[1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool get_resource(const char *resource_path, const char *resource_name, size_t resource_type, const char *source_url, const char *expected_hash) {
     debug("Source: %s %s\n", source_url, expected_hash);
+    // Require a safe relative source path and a hash before caching anything.
+    if (!source_url || !expected_hash || !source_path_is_safe(source_url)) {
+        error_add("Invalid source entry or hash\n");
+        return false;
+    }
 
     // Get the file name from the source URL
     const char *slash = strrchr(source_url, '/');
     const char *source_file_name = slash ? slash + 1 : source_url;
+    // A URL ending in a slash or dot component has no valid cache file name.
+    if (source_file_name[0] == '\0' || strcmp(source_file_name, ".") == 0 ||
+        strcmp(source_file_name, "..") == 0) {
+        error_add("Invalid source file name\n");
+        return false;
+    }
 
     // Construct the target cache directory path
     char *cache_directory = build_string("%s/cache/%s", get_value("BUILD_DIR"), resource_name);
@@ -949,10 +1044,15 @@ visible char *build_source_from_path(const char *path) {
     char *name = ympbuild_get_value(ymp, "name");
     char *version = ympbuild_get_value(ymp, "version");
     char *release = ympbuild_get_value(ymp, "release");
+    // Name and version become path components, so reject separators and
+    // special directory names as well as empty values.
     if (!name || strlen(name) == 0 || !version || strlen(version) == 0 ||
-        !release || strlen(release) == 0) {
-        print(_("ympbuild must define non-empty name, version and release.\n"));
-        error_add(_("ympbuild must define non-empty name, version and release.\n"));
+        !release || strlen(release) == 0 ||
+        strchr(name, '/') != NULL || strchr(version, '/') != NULL ||
+        strcmp(name, ".") == 0 || strcmp(name, "..") == 0 ||
+        strcmp(version, ".") == 0 || strcmp(version, "..") == 0) {
+        print(_("ympbuild must define valid non-empty name, version and release.\n"));
+        error_add(_("ympbuild must define valid non-empty name, version and release.\n"));
         free(name);
         free(version);
         free(release);
@@ -972,6 +1072,11 @@ visible char *build_source_from_path(const char *path) {
         free(ymp);
         free(ympfile);
         return NULL;
+    }
+    // Recreate the source cache so stale files from an earlier build do not
+    // leak into the new package.
+    if (isdir(src_cache)) {
+        remove_all(src_cache);
     }
     create_dir(src_cache);  // Create the directory for the source cache
 
@@ -1107,7 +1212,15 @@ visible char *build_binary_from_path(const char *path) {
 
     // Create a build path based on the MD5 hash of the ympfile
     char *build_id = calculate_md5(ympfile);
-    char *tmp = build_string("%s/%s", get_value("BUILD_DIR"), build_id ? build_id : "");
+    // Without a valid build id there is no safe build directory name.
+    if (!build_id || build_id[0] == '\0') {
+        free(build_id);
+        free(ymp->ctx);
+        free(ymp);
+        free(ympfile);
+        return NULL;
+    }
+    char *tmp = build_string("%s/%s", get_value("BUILD_DIR"), build_id);
     // Realpath
     char *resolved = tmp ? realpath(tmp, NULL) : NULL;
     if (resolved) {

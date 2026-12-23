@@ -41,6 +41,7 @@ static int match_fn(char **args) {
     return status == 0 ? 0 : 1;
 }
 
+// Change to each directory argument in order, continuing past failures.
 static int cd_fn(char **args) {
     int status = 0;
     for (size_t i = 0; args[i]; i++) {
@@ -54,6 +55,7 @@ static int cd_fn(char **args) {
     return status;
 }
 
+// Copy named ymp variables into the process environment.
 static int export_fn(char **args) {
     for (size_t i = 0; args[i]; i++) {
         setenv(args[i], get_value(args[i]), 1);
@@ -61,6 +63,7 @@ static int export_fn(char **args) {
     return 0;
 }
 
+// Numeric comparisons returning operation status 0 (true) or 1 (false).
 static int lt_fn(char **args) {
     if (!args[0] || !args[1]) {
         return 1;
@@ -75,6 +78,7 @@ static int gt_fn(char **args) {
     return strtod(args[0], NULL) > strtod(args[1], NULL) ? 0 : 1;
 }
 
+// Evaluate "VAR A OP B" for + - * / and store the formatted result in VAR.
 static int calc_fn(char **args) {
     if (!args[0] || !args[1] || !args[2] || !args[3]) {
         return 1;
@@ -125,6 +129,7 @@ static int not_fn(char **args) {
     return status == 0 ? 1 : 0;
 }
 
+// Read one line from stdin (trimming CR/LF) and store it in VAR.
 static int read_fn(char **args) {
     char *line = NULL;
     size_t cap = 0;
@@ -143,10 +148,12 @@ static int read_fn(char **args) {
     return 0;
 }
 
+// Return the requested exit code as this operation's status.
 static int exit_fn(char **args) {
     return args[0] ? atoi(args[0]) : 0;
 }
 
+// Emit the terminal reset/clear escape sequence.
 static int clear_fn(char **args) {
     (void) args;
     printf("\033c");
@@ -154,6 +161,7 @@ static int clear_fn(char **args) {
     return 0;
 }
 
+// Set the terminal window title using the OSC escape sequence.
 static int title_fn(char **args) {
     char *title = join(" ", args);
     printf("\033]0;%s\007", title ? title : "");
@@ -203,6 +211,7 @@ static char *read_input(const char *path, bool *ok) {
     return data;
 }
 
+// Print data centered inside an ASCII box, optionally followed by ASCII art.
 static void print_box(const char *data, const char *art) {
     size_t width = 0;
     char **lines = split(data ? data : "", "\n");
@@ -248,6 +257,7 @@ static void print_box(const char *data, const char *art) {
     free(lines);
 }
 
+// Demo operation: box the given text/file/stdin with bundled ASCII art.
 static int amogus_fn(char **args) {
     bool ok = false;
     char *data = read_input(args[0] ? args[0] : "-", &ok);
@@ -261,6 +271,7 @@ static int amogus_fn(char **args) {
     return 0;
 }
 
+// Demo operation: print each character in a random ANSI color.
 static int shitcat_fn(char **args) {
     bool ok = false;
     char *data = read_input(args[0] ? args[0] : "-", &ok);
@@ -280,6 +291,7 @@ static int shitcat_fn(char **args) {
     return 0;
 }
 
+// Best-effort silent bind mount/umount helper used by chroot_fn().
 static void run_mount_check(const char *action, const char *src, const char *dst) {
     char *cmd[] = { (char *) "mount", (char *) action, (char *) "--bind",
                     (char *) src, (char *) dst, NULL };
@@ -330,6 +342,7 @@ static int chroot_fn(char **args) {
     return status;
 }
 
+// Helper that fills an Operation with defaults and registers it.
 static void register_simple_op(OperationManager *manager, const char *name,
                                const char *alias, const char *description,
                                size_t min_args, callback call,
@@ -348,6 +361,7 @@ static void register_simple_op(OperationManager *manager, const char *name,
     operation_register(manager, op);
 }
 
+// Register all shell compatibility operations.
 void shellops_init(OperationManager *manager) {
     register_simple_op(manager, "match", "regex",
                        _("Match string against regular expression"), 2,

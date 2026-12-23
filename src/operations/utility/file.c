@@ -12,6 +12,8 @@
 #include <utils/file.h>
 #include <utils/string.h>
 
+// Resolve where a source should be placed: inside a directory destination
+// using the source basename, or directly at dest for a single-file target.
 static char *file_target_path(const char *source, const char *dest, bool multiple) {
     if (isdir(dest)) {
         char *copy = strdup(source ? source : "");
@@ -37,6 +39,8 @@ static int file_copy(char **args) {
     if (count < 2) {
         return 0;
     }
+    // With more than two arguments, all but the last are sources and the last
+    // must be an existing directory.
     bool multiple = count > 2;
     const char *dest = args[count - 1];
     if (multiple && !isdir(dest)) {
@@ -56,6 +60,7 @@ static int file_copy(char **args) {
             status = 1;
             continue;
         }
+        // Directories are copied recursively; everything else is copied as a file.
         bool ok;
         if (isdir(source)) {
             ok = copy_directory(source, target);
@@ -73,6 +78,7 @@ static int file_copy(char **args) {
     return status;
 }
 
+// Move one or more sources into a destination file or directory.
 static int file_move(char **args) {
     size_t count = 0;
     while (args && args[count]) {
@@ -111,6 +117,7 @@ static int file_move(char **args) {
     return status;
 }
 
+// Remove each existing argument recursively, continuing past failures.
 static int file_remove(char **args) {
     int status = 0;
     for (size_t i = 0; args && args[i]; i++) {
@@ -127,6 +134,7 @@ static int file_remove(char **args) {
     return status;
 }
 
+// Extract each archive argument into --target (defaulting to the current dir).
 static int file_extract(char **args) {
     int status = 0;
     const char *target = get_value("target");
@@ -153,6 +161,7 @@ static int file_extract(char **args) {
     return status;
 }
 
+// Dispatch to the selected file sub-operation, or show help when none is set.
 static int file_main(char **args) {
     if (get_bool("remove")) {
         return file_remove(args);
@@ -170,6 +179,7 @@ static int file_main(char **args) {
     return operation_main(global->manager, "help", help_args);
 }
 
+// Register the "file" operation and its CLI options.
 void file_init(OperationManager *manager) {
     Operation op;
     memset(&op, 0, sizeof(op));

@@ -48,6 +48,11 @@ static YmpPrivate *queue_init() {
     queue->length = 0;
     queue->capacity = 32;
     queue->item = calloc(32, sizeof(OperationJob));
+    // Clean up the partially initialized queue on allocation failure.
+    if (!queue->item) {
+        free(queue);
+        return NULL;
+    }
     return queue;
 }
 static void sigsegv_event(int signal) {
@@ -68,7 +73,9 @@ static void sigsegv_event(int signal) {
     /* Free the memory allocated by backtrace_symbols */
     free(strings);
 #endif
-    longjmp(exception.buf, signal);
+    // Terminate immediately from the signal handler; returning or unwinding
+    // with longjmp here could leave undefined state.
+    _exit(128 + signal);
 }
 #ifdef YMP_GETTEXT
 static void gettext_init() {
@@ -252,11 +259,21 @@ visible Ymp *ymp_init() {
     }
     ymp->manager = operation_manager_new();  // Operation manager.
     ymp->variables = variable_manager_new();
+    // Abort initialization cleanly if either manager could not be created.
+    if (!ymp->manager || !ymp->variables) {
+        ymp_unref(ymp);
+        return NULL;
+    }
     load_default_variables(ymp->variables);
     load_config_file(ymp->variables);
     ymp->errors = array_new();
     // Fill private space
     ymp->priv_data = (void *) queue_init();
+    // Free the whole Ymp instance if the error array or queue is missing.
+    if (!ymp->errors || !ymp->priv_data) {
+        ymp_unref(ymp);
+        return NULL;
+    }
     ctx_init(ymp->manager);  // Load from ctx
     if (global == NULL) {
         global = ymp;
@@ -266,6 +283,8 @@ visible Ymp *ymp_init() {
         logger_set_status(DEBUG, true);
     }
     struct sigaction sigact;
+    // Zero the whole struct so no uninitialized flags are passed to the kernel.
+    memset(&sigact, 0, sizeof(sigact));
     sigact.sa_handler = sigsegv_event;
     sigemptyset(&sigact.sa_mask);
     sigact.sa_flags = 0;
@@ -291,16 +310,30 @@ visible Ymp *ymp_init() {
 }
 
 visible void ymp_unref(Ymp *ymp) {
+    if (!ymp) {
+        return;
+    }
     YmpPrivate *queue = (YmpPrivate *) ymp->priv_data;
-    free(queue->item);
-    free(ymp->priv_data);
+    // priv_data may be NULL when initialization failed early.
+    if (queue) {
+        free(queue->item);
+        free(ymp->priv_data);
+    }
     array_unref(ymp->errors);
     variable_manager_unref(ymp->variables);
     operation_manager_unref(ymp->manager);
+    // Do not leave the global pointer dangling after freeing the instance.
+    if (global == ymp) {
+        global = NULL;
+    }
     free(ymp);
 }
 
 visible void ymp_add(Ymp *ymp, const char *name, void *args) {
+    // Ignore calls on an uninitialized instance.
+    if (!ymp || !ymp->priv_data) {
+        return;
+    }
     YmpPrivate *queue = (YmpPrivate *) ymp->priv_data;
     if (queue->length >= queue->capacity) {
         size_t new_capacity = queue->capacity + 32;
@@ -388,6 +421,10 @@ static bool platform_checks(void) {
 }
 
 visible int ymp_run(Ymp *ymp) {
+    // Treat a NULL instance as a failed run.
+    if (!ymp) {
+        return 1;
+    }
 #ifndef NDEBUG
     size_t begin_time = get_epoch();
 #endif

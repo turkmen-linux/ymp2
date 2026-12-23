@@ -319,13 +319,21 @@ visible char **yaml_get_area_list(const char *fdata, const char *path, int *area
                     char **tmp = realloc(ret, (size_t) max * sizeof(char *));
                     if (!tmp) {
                         print(_("Memory allocation failed.\n"));
+                        // Release already collected areas before returning.
+                        for (int k = 0; k < *area_count; k++) {
+                            free(ret[k]);
+                        }
+                        free(ret);
                         array_unref(area);
                         fclose(stream);
                         return NULL;
                     }
                     ret = tmp;
                 }
-                ret[*area_count] = trim(array_get_string(area));
+                // trim() allocates a new string, so release the raw array value.
+                char *raw_area = array_get_string(area);
+                ret[*area_count] = trim(raw_area);
+                free(raw_area);
                 (*area_count)++;
                 array_clear(area);
                 const char *name = strtok(line, ":");
@@ -354,12 +362,20 @@ visible char **yaml_get_area_list(const char *fdata, const char *path, int *area
             char **tmp = realloc(ret, (size_t) max * sizeof(char *));
             if (!tmp) {
                 print(_("Memory allocation failed.\n"));
+                // Release already collected areas before returning.
+                for (int k = 0; k < *area_count; k++) {
+                    free(ret[k]);
+                }
+                free(ret);
                 array_unref(area);
                 return NULL;
             }
             ret = tmp;
         }
-        ret[*area_count] = trim(array_get_string(area));
+        // trim() allocates a new string, so release the raw array value.
+        char *raw_area = array_get_string(area);
+        ret[*area_count] = trim(raw_area);
+        free(raw_area);
         (*area_count)++;
     }
     array_unref(area);

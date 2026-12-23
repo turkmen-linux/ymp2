@@ -4,9 +4,11 @@
 #include <data/package.h>
 #include <utils/error.h>
 
+// Demonstrate constructing Package objects, loading a package archive from a
+// file path (or argv[1]), printing its metadata, and extracting it.
 int main(int argc, char **argv) {
     Ymp *ymp = ymp_init();
-    // Create a package
+    // First package is built manually to show the fields.
     Package *pkg = package_new();
     pkg->name = "foo";
     pkg->version = "1.0";
@@ -15,6 +17,7 @@ int main(int argc, char **argv) {
     pkg->release = 1;
     pkg->archive = archive_new();
 
+    // Second package is loaded from an archive file on disk.
     Package *pkg2 = package_new();
     const char *path = "path/to/package.zip";
     if (argc > 1) {

@@ -90,8 +90,13 @@ static void repository_load_data(Repository *repo, const char *data, bool is_sou
         }
         pkg->is_virtual = true;
         pkg->repo = (void *) repo;
+        // Only add packages whose metadata passed validation; drop malformed
+        // entries instead of leaving partial objects in the repository.
+        if (!package_load_from_metadata(pkg, areas[i], is_source)) {
+            package_unref(pkg);
+            continue;
+        }
         repo->packages[repo->package_count] = pkg;
-        package_load_from_metadata(pkg, areas[i], is_source);
         repo->package_count++;
     }
     free(areas);
@@ -141,17 +146,21 @@ visible void repository_load_from_index(Repository *repo, const char *index) {
 }
 
 visible void repository_load_from_data(Repository *repo, const char *data) {
-    debug("Load from data len:%d\n", strlen(data));
-    if (repo == NULL) {
+    if (!repo || !data) {
         return;
     }
+    debug("Load from data len:%d\n", strlen(data));
     // Get URI
     char *inner = yaml_get_area(data, "index");
     if (!inner) {
         error_add(_("Invalid repository index: missing index area.\n"));
         return;
     }
+    // Replace any previously loaded identity without leaking old strings.
+    free((char *) repo->name);
     repo->name = yaml_get_value(inner, "name");
+    free((char *) repo->uri);
+    repo->uri = NULL;
     char *tmp = NULL;
     if (repo->name && strlen(repo->name) > 0) {
         char *repo_uri_file = build_string("%s/%s/sources.list.d/%s", get_value("DESTDIR"), STORAGE, repo->name);
@@ -167,7 +176,11 @@ visible void repository_load_from_data(Repository *repo, const char *data) {
         }
         free(fallback_file);
     }
+    // Always keep a usable URI string, even if parsing or allocation failed.
     repo->uri = tmp ? strip(tmp) : strdup("");
+    if (!repo->uri) {
+        repo->uri = strdup("");
+    }
     free(tmp);
     // Load packages
     repository_load_data(repo, inner, true);

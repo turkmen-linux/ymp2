@@ -11,6 +11,7 @@ int example_callback(void *args) {
     return 0;
 }
 
+// Queue ten parallel jobs, run them, and clean up caller-owned arguments.
 int main() {
     // Create a new job manager
     jobs *job_manager = jobs_new();
@@ -19,7 +20,7 @@ int main() {
         return EXIT_FAILURE;
     }
 
-    // Add jobs to the job manager
+    // Add jobs to the job manager; each stores a pointer to its integer arg.
     int *args[10];
     for (int i = 0; i < 10; i++) {
         int *arg = calloc(1, sizeof(int));

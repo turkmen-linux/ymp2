@@ -13,12 +13,15 @@
 
 static VariableManager *vars;
 
+// Comparator for sorting directory entries alphabetically.
 static int name_compare(const void *a, const void *b) {
     const char *sa = *(const char *const *) a;
     const char *sb = *(const char *const *) b;
     return strcmp(sa, sb);
 }
 
+// Add a file or directory tree to the archive recursively. Directory entries
+// are sorted so archive output is deterministic.
 static bool compress_add_path(Archive *archive, const char *path) {
     struct stat st;
     if (!path || lstat(path, &st) != 0) {
@@ -42,6 +45,7 @@ static bool compress_add_path(Archive *archive, const char *path) {
     qsort(entries, count, sizeof(char *), name_compare);
     bool ok = true;
     for (size_t i = 0; entries[i]; i++) {
+        // Skip the "." and ".." entries returned by listdir().
         if (iseq(entries[i], ".") || iseq(entries[i], "..")) {
             free(entries[i]);
             continue;
@@ -57,6 +61,8 @@ static bool compress_add_path(Archive *archive, const char *path) {
     return ok;
 }
 
+// Map user-facing archive type names to libarchive type names; empty defaults
+// to zip and unknown values are rejected with NULL.
 static const char *normalize_type(const char *value) {
     if (!value || strlen(value) == 0) {
         return "zip";
@@ -71,6 +77,7 @@ static const char *normalize_type(const char *value) {
     return NULL;
 }
 
+// Normalize compression algorithm aliases; empty or "none" means no filter.
 static const char *normalize_algorithm(const char *value) {
     if (!value || strlen(value) == 0 || iseq(value, "none")) {
         return "none";
@@ -105,6 +112,7 @@ static int compress_main(char **args) {
         error_add(_("Failed to allocate archive.\n"));
         return 1;
     }
+    // args[0] is the output archive; remaining arguments are input paths.
     archive_set_path(archive, args[0]);
     archive_set_type(archive, type, algorithm);
     bool status = true;
@@ -120,6 +128,7 @@ static int compress_main(char **args) {
     return status ? 0 : 1;
 }
 
+// Register the "compress" operation and its CLI options.
 visible void plugin_init(Ymp *ymp) {
     vars = ymp->variables;
     Operation op;

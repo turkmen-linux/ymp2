@@ -40,16 +40,32 @@ static void labels_unref() {
 }
 
 static char *exec_capture(const char *cmd) {
-    char buf[4096];
     FILE *fp = popen(cmd, "r");
     if (!fp)
         return strdup("");
-    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    // Read the command output incrementally so output larger than a fixed
+    // buffer is not truncated.
+    char *out = NULL;
+    size_t cap = 0;
+    char buf[4096];
+    while (fgets(buf, sizeof(buf), fp)) {
+        size_t n = strlen(buf);
+        char *tmp = realloc(out, cap + n + 1);
+        if (!tmp) {
+            free(out);
+            pclose(fp);
+            return strdup("");
+        }
+        out = tmp;
+        memcpy(out + cap, buf, n + 1);
+        cap += n;
+    }
     pclose(fp);
-    buf[n] = '\0';
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r'))
-        buf[--n] = '\0';
-    return strdup(buf);
+    if (!out)
+        return strdup("");
+    while (cap > 0 && (out[cap - 1] == '\n' || out[cap - 1] == '\r'))
+        out[--cap] = '\0';
+    return out;
 }
 
 static inline bool is_var_char(char c) {
@@ -512,6 +528,10 @@ visible char **parse_args(char **args, bool free_strings) {
 static char **parse_line(const char *line) {
     bool stop_expr = false;
     char **ret = tokenize_line(line, &stop_expr);
+    // Propagate tokenization failure instead of dereferencing NULL.
+    if (!ret) {
+        return NULL;
+    }
     return parse_args(ret, true);
 }
 
@@ -589,7 +609,12 @@ visible int run_script(const char *script) {
     for (size_t i = 0; lines[i]; i++) {
         char *ltmp = strip(lines[i]);
         free(lines[i]);
-        lines[i] = ltmp;
+        // Keep a valid empty string if stripping failed, so later checks do
+        // not see a NULL line.
+        lines[i] = ltmp ? ltmp : strdup("");
+        if (!lines[i]) {
+            continue;
+        }
         if (startswith(lines[i], "label ")) {
             if (label_cur >= label_max) {
                 label_max += 32;
@@ -610,7 +635,7 @@ visible int run_script(const char *script) {
             continue;
         debug("script:%s\n", lines[i]);
         char **args = parse_line(lines[i]);
-        if (!args[0]) {
+        if (!args || !args[0]) {
             free(args);
             continue;
         }
@@ -772,13 +797,18 @@ visible int run_script(const char *script) {
             free(args[j]);
         free(args);
         labels_unref();
+        // Reset the control-flow stacks so the next script starts clean.
         if (while_stack) {
             free(while_stack);
             while_stack = NULL;
+            while_stack_max = 32;
+            while_depth = 0;
         }
         if (ret_stack) {
             free(ret_stack);
             ret_stack = NULL;
+            ret_stack_max = 32;
+            ret_depth = 0;
         }
         for (size_t i = 0; lines[i]; i++)
             free(lines[i]);

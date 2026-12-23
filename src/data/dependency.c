@@ -27,6 +27,12 @@ visible char **get_group_packages(const char *name) {
     info(_("Resolving group: %s (depth: %d)\n"), name, depth);
     array *res = array_new();
     Package *pi = package_new();
+    // Make sure both temporary containers were allocated before using them.
+    if (!res || !pi) {
+        array_unref(res);
+        package_unref(pi);
+        return NULL;
+    }
     pi->is_virtual = true;
     for (size_t i = 0; repos[i]; i++) {
         for (size_t j = 0; j < repos[i]->package_count; j++) {
@@ -121,11 +127,16 @@ static void resolve_dependency_fn(char *name, bool emerge) {
 
         // Check list length reallocate if needed
         if (resolved_count + 1 >= resolved_total) {
-            resolved_total += 1024;
-            Package **tmp = realloc(resolved, sizeof(Package *) * resolved_total);
-            if (tmp) {
-                resolved = tmp;
+            size_t new_total = resolved_total + 1024;
+            Package **tmp = realloc(resolved, sizeof(Package *) * new_total);
+            // Abort resolution instead of losing the old buffer or overflowing.
+            if (!tmp) {
+                resolve_failed = true;
+                error_add("Memory allocation failed while resolving dependencies.\n");
+                return;
             }
+            resolved = tmp;
+            resolved_total = new_total;
         }
         // Add the resolved package to the list of resolved packages
         resolved[resolved_count] = best;
@@ -153,14 +164,18 @@ static void resolve_reverse_dependency_fn(char *name) {
 
     // Check list length reallocate if needed
     if (resolved_count + 1 >= resolved_total) {
-        resolved_total += 1024;
-        Package **tmp = realloc(resolved, sizeof(Package *) * resolved_total);
-        if (tmp) {
-            resolved = tmp;
+        size_t new_total = resolved_total + 1024;
+        Package **tmp = realloc(resolved, sizeof(Package *) * new_total);
+        // Abort if the result list cannot grow.
+        if (!tmp) {
+            error_add("Memory allocation failed while resolving dependencies.\n");
+            return;
         }
+        resolved = tmp;
+        resolved_total = new_total;
     }
     Package *pkg = package_new();
-    if (!package_load_from_installed(pkg, name)) {
+    if (!pkg || !package_load_from_installed(pkg, name)) {
         warning(_("Package is not installed: %s\n"), name);
         char *msg = build_string(_("Package is not installed: %s\n"), name);
         error_add(msg);
@@ -186,7 +201,7 @@ static void resolve_reverse_dependency_fn(char *name) {
         }
         Package *pi = package_new();
         packages[i][strlen(packages[i]) - 5] = '\0';
-        if (!package_load_from_installed(pi, packages[i])) {
+        if (!pi || !package_load_from_installed(pi, packages[i])) {
             warning(_("Installed package is broken: %s\n"), packages[i]);
             package_unref(pi);
             free(packages[i]);
@@ -233,9 +248,7 @@ visible char **resolve_upgrade(Repository **repos) {
         memcpy(name, packages[j], name_len);
         Package *installed = package_new();
         if (!installed || !package_load_from_installed(installed, name)) {
-            if (installed) {
-                package_unref(installed);
-            }
+            package_unref(installed);
             free(name);
             continue;
         }
@@ -373,12 +386,21 @@ visible Package **resolve_dependency(char *name) {
         free(resolved);
     }
     resolved = calloc(1024, sizeof(Package *));  // Create a new array for resolved packages
+    if (!resolved) {
+        error_add("Memory allocation failed while resolving dependencies.\n");
+        return NULL;
+    }
     resolved_count = 0;                          // reset resolve count
-    resolved_total = 0;                          // reset resolve total
+    resolved_total = 1024;                       // capacity must match the allocation above
     if (cache) {
         array_unref(cache);
     }
     cache = array_new();  // Create a new array for caching resolved packages
+    if (!cache) {
+        free(resolved);
+        resolved = NULL;
+        return NULL;
+    }
     resolve_failed = false;
 
     resolve_dependency_fn(name, !get_bool("no-emerge"));  // Resolve dependencies recursively
@@ -402,12 +424,21 @@ visible Package **resolve_reverse_dependency(char *name) {
         free(resolved);
     }
     resolved = calloc(1024, sizeof(Package *));  // Create a new array for resolved packages
+    if (!resolved) {
+        error_add("Memory allocation failed while resolving dependencies.\n");
+        return NULL;
+    }
     resolved_count = 0;                          // reset resolve count
-    resolved_total = 0;                          // reset resolve total
+    resolved_total = 1024;                       // capacity must match the allocation above
     if (cache) {
         array_unref(cache);
     }
     cache = array_new();  // Create a new array for caching resolved packages
+    if (!cache) {
+        free(resolved);
+        resolved = NULL;
+        return NULL;
+    }
     info(_("Reverse dependencies resolved in %d µs\n"), get_epoch() - begin_time);
     resolve_reverse_dependency_fn(name);
     resolved[resolved_count] = NULL;

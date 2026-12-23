@@ -15,12 +15,31 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+// Shallow-clone a git repository into the build cache and return the checkout
+// path, or NULL on failure.
 static char *git_clone(const char *git_url) {
     char *destdir = get_value("DESTDIR");
     char *git = which("git");
+    // basename() may modify its argument, so give it a disposable copy of the
+    // caller-owned URL.
+    char *url_copy = strdup(git_url);
+    if (!url_copy) {
+        free(git);
+        return NULL;
+    }
     char *ret = build_string("%s/%s/.cache/%s", destdir, get_value("BUILD_DIR"),
-                             basename((char *) git_url));
+                             basename(url_copy));
+    free(url_copy);
+    if (!ret) {
+        free(git);
+        return NULL;
+    }
     char *parent = strdup(ret);
+    if (!parent) {
+        free(ret);
+        free(git);
+        return NULL;
+    }
     create_dir(dirname(parent));
     free(parent);
     char *args[] = { git, "clone", "--depth=1", (char *) git_url, ret, NULL };
@@ -33,6 +52,7 @@ static char *git_clone(const char *git_url) {
     return NULL;
 }
 
+// Free a NULL-terminated list of heap strings.
 static void free_string_list(char **list) {
     if (!list) {
         return;
@@ -43,6 +63,8 @@ static void free_string_list(char **list) {
     free(list);
 }
 
+// Check whether a dependency is already satisfied. Empty names and group
+// entries ("@group") are considered satisfied here.
 static bool dependency_installed(const char *name) {
     if (!name || strlen(name) == 0 || name[0] == '@') {
         return true;
@@ -52,6 +74,7 @@ static bool dependency_installed(const char *name) {
     return package_is_installed(&dep);
 }
 
+// Search loaded repositories for a package of the requested kind.
 static bool dependency_in_repository(Repository **repos, const char *name, bool is_source) {
     if (!repos) {
         return false;
@@ -64,6 +87,9 @@ static bool dependency_in_repository(Repository **repos, const char *name, bool 
     return false;
 }
 
+// Validate a dependency list, lazily loading repositories on first lookup.
+// Returns 1 if a known-but-uninstalled package blocks the build, 2 if a
+// dependency cannot be found at all, and 0 when all dependencies are satisfied.
 static int check_dependency_list(char **deps, Repository ***repos, bool is_source) {
     for (size_t i = 0; deps && deps[i]; i++) {
         if (strlen(deps[i]) == 0 || dependency_installed(deps[i])) {
@@ -86,6 +112,8 @@ static int check_dependency_list(char **deps, Repository ***repos, bool is_sourc
     return 0;
 }
 
+// Parse ympbuild metadata and verify makedepends, depends, and any use-flag
+// conditional dependencies. Resolution errors are recorded and returned.
 static int check_build_dependencies(const char *path) {
     if (get_bool("ignore-dependency")) {
         warning(_("Dependency check disabled\n"));
@@ -103,6 +131,7 @@ static int check_build_dependencies(const char *path) {
     Repository **repos = NULL;
     int status = 0;
 
+    // Build-time dependencies come first, then runtime depends.
     char **deps = ympbuild_get_array(&ymp, "makedepends");
     status = check_dependency_list(deps, &repos, is_source);
     free_string_list(deps);
@@ -128,6 +157,8 @@ static int check_build_dependencies(const char *path) {
             free(uses);
             uses = strdup(getenv("USE"));
         }
+        // Expand the requested USE flags; "all" selects every use listed in
+        // the ympbuild and "extra" selects uses_extra.
         if (uses && strlen(uses) > 0) {
             char **parts = split(uses, " ");
             if (parts) {
@@ -177,6 +208,8 @@ static int check_build_dependencies(const char *path) {
     return status;
 }
 
+// Build a single source directory/archive or git checkout. Optionally emits a
+// source package, then builds a binary package and installs it if requested.
 static int build_one(char *arg, const char *target, const char *git_path) {
     char *build_arg = git_path ? (char *) git_path : arg;
     int dependency_status = check_build_dependencies(build_arg);
@@ -191,6 +224,7 @@ static int build_one(char *arg, const char *target, const char *git_path) {
         return 1;
     }
 
+    // The source package captures the prepared source tree for later rebuilds.
     if (!get_bool("no-source")) {
         char *spkg = create_package(cache);
         if (!spkg) {
@@ -223,11 +257,13 @@ static int build_one(char *arg, const char *target, const char *git_path) {
         free(target_sfile);
     }
 
+    // Stop here when only the source package was requested.
     if (get_bool("no-binary")) {
         free(cache);
         return 0;
     }
 
+    // Build the binary package from the prepared source cache.
     debug("Build cache %s\n", cache);
     if (!isdir(cache)) {
         char *msg = build_string(_("Build directory is invalid: %s\n"), cache);
@@ -261,6 +297,7 @@ static int build_one(char *arg, const char *target, const char *git_path) {
     free(pkg);
     free(pname);
     free(cache);
+    // Optionally install the freshly built binary package.
     if (get_bool("install") && target_pfile && result == 0) {
         char *iargs[] = { target_pfile, NULL };
         int status = operation_main(global->manager, "install", iargs);
@@ -273,6 +310,8 @@ static int build_one(char *arg, const char *target, const char *git_path) {
     return result;
 }
 
+// Operation callback: build each requested argument in order, stopping on
+// the first failure. Git URLs and ".git" paths are cloned first.
 static int build(void **args) {
     for (size_t i = 0; args[i]; i++) {
         char *orig_arg = args[i];
@@ -298,6 +337,7 @@ static int build(void **args) {
     return 0;
 }
 
+// Register the "build" operation and its CLI options.
 void build_init(OperationManager *manager) {
     Operation op;
     op.name = "build";

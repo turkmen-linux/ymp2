@@ -26,15 +26,24 @@ visible void single_instance() {
         return;
     }
     int pid_file = open("/tmp/ymp.pid", O_CREAT | O_RDWR, 0666);
+    // If the lock file cannot be opened, continue without single-instance
+    // protection rather than crashing.
+    if (pid_file < 0) {
+        return;
+    }
     int rc = flock(pid_file, LOCK_EX | LOCK_NB);
-    locked = true;
     if (rc) {
+        // Only treat contention as "another instance"; other flock errors
+        // simply skip locking.
         if (EWOULDBLOCK == errno) {
             close(pid_file);
             error_add("Another ymp instance is already running\n");
             exit(31);
         }
+        close(pid_file);
+        return;
     }
+    locked = true;
 }
 visible char *which(char *cmd) {
     debug("%s\n", cmd);
@@ -60,7 +69,9 @@ visible char *which(char *cmd) {
     while (token != NULL) {
         snprintf(fullfilename, PATH_MAX, "%s/%s", token, cmd);
         int exists = stat(fullfilename, &buffer);
-        if (exists == 0 && S_ISREG(buffer.st_mode)) {
+        // Only accept regular files the current user is allowed to execute.
+        if (exists == 0 && S_ISREG(buffer.st_mode) &&
+            access(fullfilename, X_OK) == 0) {
             free(path_copy);
             return fullfilename;
         }
@@ -73,6 +84,10 @@ visible char *which(char *cmd) {
 
 extern char **environ;
 static int run_args_internal(char *args[], bool silent) {
+    // Reject an empty command vector before forking.
+    if (!args || !args[0]) {
+        return 1;
+    }
     pid_t pid = fork();
     int status = 0;
     char *tmp = join(" ", args);

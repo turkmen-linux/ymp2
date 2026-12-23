@@ -17,15 +17,21 @@ msg_type_t saved_msg_type;
 extern void center_window(int w, int h);
 extern void draw_text(const char *text, int y_start, bool center);
 
-#define count_line(A)                   \
-    do {                                \
-        for (size_t i = 0; A[i]; i++) { \
-            if (A[i] == '\n') {         \
-                h++;                    \
-            }                           \
-        }                               \
+// Count newlines safely even when the text pointer is NULL.
+#define count_line(A)                     \
+    do {                                  \
+        const char *_cl = (A);             \
+        if (_cl) {                        \
+            for (size_t i = 0; _cl[i]; i++) { \
+                if (_cl[i] == '\n') {     \
+                    h++;                  \
+                }                         \
+            }                             \
+        }                                 \
     } while (0)
 
+// Redraw the message dialog using saved_title/saved_msg/saved_msg_type,
+// accounting for line counts and terminal bounds.
 void gui_message_draw() {
     clear();
     refresh();
@@ -45,6 +51,7 @@ void gui_message_draw() {
 
     center_window(w, h);
 
+    // Message type selects the title marker character and color pair.
     char type_ch = ' ';
     short color_pair = 2;
     switch (saved_msg_type) {
@@ -67,6 +74,10 @@ void gui_message_draw() {
         break;
     }
 
+    // newwin() can fail on very small terminals; skip drawing in that case.
+    if (!win) {
+        return;
+    }
     wbkgd(win, COLOR_PAIR(color_pair) | A_BOLD);
     box(win, 0, 0);
 
@@ -86,6 +97,8 @@ void gui_message_draw() {
     wrefresh(win);
 }
 
+// Show a blocking message box until Enter is pressed. Falls back to plain
+// text output when ncurses cannot be initialized.
 visible void gui_msg(const char *title, const char *msg, msg_type_t type) {
     if (!gui_init()) {
         if (title) {
@@ -101,6 +114,7 @@ visible void gui_msg(const char *title, const char *msg, msg_type_t type) {
     saved_msg_type = type;
     current_display = GUI_DISPLAY_MESSAGE;
 
+    // Wait for any key press, then restore the display state.
     gui_message_draw();
     wgetch(win);
     current_display = GUI_DISPLAY_NONE;

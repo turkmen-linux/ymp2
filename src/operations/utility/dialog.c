@@ -5,6 +5,8 @@
 #include <core/ymp.h>
 #include <utils/gui.h>
 
+// Show a TUI dialog. --yes-no maps the user's answer to the exit status;
+// --message displays an info box and always succeeds.
 static int dialog_main(char **args) {
     if (get_bool("yes-no")) {
         if (gui_yes_no(args[0], args[1], false)) {
@@ -17,6 +19,7 @@ static int dialog_main(char **args) {
     return 0;
 }
 
+// Register the "dialog" (ask) operation.
 void dialog_init(OperationManager *manager) {
     Operation op;
     op.name = "dialog";

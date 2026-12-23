@@ -13,6 +13,7 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+// Import an armored ASCII key file and store it under the requested name.
 static int key_add(char **args) {
     char *name = get_value("name");
     if (strlen(name) == 0) {
@@ -34,6 +35,7 @@ static int key_add(char **args) {
     return 0;
 }
 
+// Delete each named keyring file, reporting missing keys as errors.
 static int key_remove(char **args) {
     int status = 0;
     char *destdir = get_value("DESTDIR");
@@ -53,6 +55,7 @@ static int key_remove(char **args) {
     return status;
 }
 
+// List stored key names with the ".gpg" extension stripped.
 static int key_list(char **args) {
     (void) args;
     char *destdir = get_value("DESTDIR");
@@ -70,6 +73,7 @@ static int key_list(char **args) {
     return 0;
 }
 
+// Dispatch to the selected key sub-operation.
 static int key_main(char **args) {
     if (get_bool("add")) {
         return key_add(args);
@@ -81,6 +85,7 @@ static int key_main(char **args) {
     return 0;
 }
 
+// Register the "key" operation and its CLI options.
 void key_init(OperationManager *manager) {
     Operation op;
     op.name = "key";

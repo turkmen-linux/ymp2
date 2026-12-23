@@ -24,7 +24,10 @@ static void brainfuck(char *code, unsigned int size) {
         if (code[i] == '>') {
             ptr++;
         } else if (code[i] == '<') {
-            ptr--;
+            // Keep the data pointer within the tape instead of moving before it.
+            if (ptr > 0) {
+                ptr--;
+            }
         } else if (code[i] == '+') {
             values[ptr]++;
         } else if (code[i] == '-') {
@@ -33,7 +36,9 @@ static void brainfuck(char *code, unsigned int size) {
         } else if (code[i] == '[') {
             if (values[ptr] == 0) {
                 i++;
-                while (code[i] != ']' || tmp != 0) {
+                // Skip the loop body, tracking nested '[' / ']' pairs and
+                // stopping at the end of the program if no match exists.
+                while (code[i] && (code[i] != ']' || tmp != 0)) {
                     if (code[i] == '[') {
                         tmp++;
                     } else if (code[i] == ']') {
@@ -45,16 +50,22 @@ static void brainfuck(char *code, unsigned int size) {
 
         } else if (code[i] == ']') {
             if (values[ptr] != 0) {
-                i--;
-                while (code[i] != '[' || tmp > 0) {
+                // Jump back to the matching '[' so the loop condition is
+                // re-evaluated on the next iteration.
+                while (i > 0) {
+                    i--;
                     if (code[i] == ']') {
                         tmp++;
                     } else if (code[i] == '[') {
+                        if (tmp == 0) {
+                            break;
+                        }
                         tmp--;
                     }
+                }
+                if (i > 0) {
                     i--;
                 }
-                i--;
             }
         } else if (code[i] == '.') {
             putc(values[ptr], stdout);
@@ -67,6 +78,10 @@ static void brainfuck(char *code, unsigned int size) {
 static void bf_compile(char *code) {
     FILE *output;
     output = popen("gcc -x c - $CFLAGS -o /tmp/bf.elf", "w");
+    // Bail out cleanly if the compiler process could not be started.
+    if (!output) {
+        return;
+    }
     fputs("#include <stdio.h>\n", output);
     fputs("#include <stdlib.h>\n", output);
     fputs("int ptr = 0;", output);

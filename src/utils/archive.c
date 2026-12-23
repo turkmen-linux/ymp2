@@ -9,6 +9,7 @@
 #include <archive_entry.h>
 #include <core/logger.h>
 #include <core/ymp.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <utils/archive.h>
 #include <utils/error.h>
@@ -73,6 +74,10 @@ static void archive_load_archive(Archive *data) {
         archive_read_free(data->archive);
         data->archive = NULL;
     }
+    // Nothing to reopen when no archive path was configured.
+    if (!data->archive_path) {
+        return;
+    }
     data->archive = archive_read_new();
     if (!data->archive) {
         return;
@@ -118,6 +123,8 @@ visible char **archive_list_files(Archive *data, size_t *len) {
     if (!data) {
         return NULL;
     }
+    // Reset the cached listing so repeated calls do not accumulate entries.
+    array_clear(data->a);
     archive_load_archive(data);
     if (!data->archive) {
         return NULL;
@@ -149,6 +156,98 @@ visible void archive_create(Archive *data) {
     free(files);
 }
 
+// Reject archive entry names that are absolute or contain ".." components,
+// preventing writes outside the extraction root.
+static bool archive_path_is_safe(const char *path) {
+    if (!path || path[0] == '\0' || path[0] == '/') {
+        return false;
+    }
+    const char *p = path;
+    while (*p) {
+        while (*p == '/') {
+            p++;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        size_t len = (size_t) (p - start);
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Verify that a symlink target stays within the extraction root by tracking
+// its effective directory depth relative to the entry's location.
+static bool archive_symlink_target_is_safe(const char *entry_path, const char *target) {
+    if (!target || target[0] == '/') {
+        return false;
+    }
+    int depth = -1;
+    for (const char *p = entry_path; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        while (*p && *p != '/') {
+            p++;
+        }
+        depth++;
+    }
+    if (depth < 0) {
+        depth = 0;
+    }
+    for (const char *p = target; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        size_t len = (size_t) (p - start);
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (--depth < 0) {
+                return false;
+            }
+        } else if (!(len == 1 && start[0] == '.')) {
+            depth++;
+        }
+    }
+    return true;
+}
+
+// Check each existing parent component of rel for symlinks so extraction does
+// not follow a previously created link to a location outside root.
+static bool archive_parent_has_symlink(const char *root, const char *rel) {
+    char *full = build_string("%s/%s", root, rel);
+    if (!full) {
+        return true;
+    }
+    size_t root_len = strlen(root);
+    bool found = false;
+    for (char *p = full + root_len + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            struct stat st;
+            if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) {
+                found = true;
+                break;
+            }
+            *p = '/';
+        }
+    }
+    free(full);
+    return found;
+}
+
 static void archive_extract_fn(Archive *data, const char *path, bool all) {
     archive_load_archive(data);
     if (!data->archive) {
@@ -156,38 +255,60 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
     }
     if (data->target_path == NULL) {
         error_add("Archive target path is not set\n");
-        error(3);
+        // Close the archive instead of terminating the whole process.
+        archive_read_close(data->archive);
+        archive_read_free(data->archive);
+        data->archive = NULL;
         return;
     }
     struct archive_entry *entry;
     while (archive_read_next_header(data->archive, &entry) == ARCHIVE_OK) {
         const char *entry_path = archive_entry_pathname(entry);
         char *target_file = NULL;
-        if (strlen(entry_path) == 0) {
+        if (!entry_path || strlen(entry_path) == 0) {
             continue;
-        } else if (strcmp(entry_path, path) != 0 && !all) {
+        }
+        // Skip unsafe paths rather than extracting them and report an error.
+        if (!archive_path_is_safe(entry_path)) {
+            warning(_("Skipping unsafe archive entry: %s\n"), entry_path);
+            error_add("Unsafe archive entry path\n");
+            continue;
+        }
+        if (strcmp(entry_path, path) != 0 && !all) {
+            continue;
+        }
+        // Never write through a pre-existing symlink in the destination tree.
+        if (archive_parent_has_symlink(data->target_path, entry_path)) {
+            warning(_("Skipping archive entry through symlink: %s\n"), entry_path);
+            error_add("Archive entry traverses a symbolic link\n");
             continue;
         }
         target_file = build_string("%s/%s", data->target_path, entry_path);
+        if (!target_file) {
+            continue;
+        }
         info(_("Extracting: %s\n"), entry_path);
-        /* Check if entry is a directory */
         mode_t mode = archive_entry_filetype(entry);
         if (S_ISDIR(mode)) {
-            /* Create the directory if it doesn't exist */
-            if (access(target_file, F_OK) != -1) {
-                free(target_file);
-                continue;
+            // Replace existing non-directory entries so the directory can be
+            // created safely at this path.
+            if (issymlink(target_file) || isfile(target_file)) {
+                unlink(target_file);
             }
-            create_dir(target_file);
+            if (!isdir(target_file)) {
+                create_dir(target_file);
+            }
             free(target_file);
             continue;
         }
         char *dir = strdup(target_file);
-        char *parent = dirname(dir);
-        if (!isdir(parent)) {
-            create_dir(parent);
+        if (dir) {
+            char *parent = dirname(dir);
+            if (!isdir(parent)) {
+                create_dir(parent);
+            }
+            free(dir);
         }
-        free(dir);
         if (issymlink(target_file) || isfile(target_file)) {
             unlink(target_file);
         }
@@ -197,16 +318,20 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
                 continue;
             }
             const char *link_target = archive_entry_symlink(entry);
-            if (link_target != NULL) {
-                if (symlink(link_target, target_file) != 0) {
-                    char *error_msg = build_string("Failed to create symbolic link: %s -> %s\n", target_file, link_target);
-                    error_add(error_msg);
-                    free(error_msg);
-                    free(target_file);
-                    error(3);
-                }
+            // Refuse links with no target or a target that escapes the root.
+            if (link_target == NULL ||
+                !archive_symlink_target_is_safe(entry_path, link_target)) {
+                warning(_("Skipping unsafe symbolic link: %s\n"), entry_path);
+                error_add("Unsafe symbolic link target\n");
                 free(target_file);
                 continue;
+            }
+            if (symlink(link_target, target_file) != 0) {
+                char *error_msg = build_string("Failed to create symbolic link: %s -> %s\n", target_file, link_target);
+                error_add(error_msg);
+                free(error_msg);
+                free(target_file);
+                goto extract_cleanup;
             }
             free(target_file);
             continue;
@@ -217,12 +342,18 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
                 error_add(error_msg);
                 free(error_msg);
                 free(target_file);
-                error(3);
+                goto extract_cleanup;
             }
             char buffer[4096];
             ssize_t size;
             while ((size = archive_read_data(data->archive, buffer, sizeof(buffer))) > 0) {
-                fwrite(buffer, 1, size, file);
+                if (fwrite(buffer, 1, (size_t) size, file) != (size_t) size) {
+                    error_add("Failed to write archive entry\n");
+                    break;
+                }
+            }
+            if (size < 0) {
+                error_add("Failed to read archive entry data\n");
             }
             mode_t perm = archive_entry_perm(entry);
             fclose(file);
@@ -237,9 +368,13 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
             free(target_file);
         }
     }
-    archive_read_close(data->archive);
-    archive_read_free(data->archive);
-    data->archive = NULL;
+extract_cleanup:
+    // Single cleanup path for normal completion and fatal extraction errors.
+    if (data->archive) {
+        archive_read_close(data->archive);
+        archive_read_free(data->archive);
+        data->archive = NULL;
+    }
 }
 
 visible void archive_extract_all(Archive *data) {
@@ -264,7 +399,13 @@ visible char *archive_readfile(Archive *data, const char *file_path) {
         const char *entry_path = archive_entry_pathname(entry);
         if (!entry_path || strcmp(entry_path, file_path) != 0)
             continue;
-        size_t size = archive_entry_size(entry);
+        // Bound the allocation using the entry size and reject negative sizes.
+        la_int64_t entry_size = archive_entry_size(entry);
+        if (entry_size < 0 || entry_size > (la_int64_t) (512UL * 1024 * 1024)) {
+            error_add("Invalid or oversized archive entry\n");
+            break;
+        }
+        size_t size = (size_t) entry_size;
         ret = (char *) calloc(1, size + 1);
         if (ret == NULL) {
             char *error_msg = build_string("Memory allocation failed\n");
@@ -405,17 +546,26 @@ visible void archive_write(const Archive *data, const char *outname, char **file
         }
         if (has_error()) {
             archive_entry_free(entry);
-            error(2);
             archive_write_close(a);
             archive_write_free(a);
             return;
         }
-        archive_write_header(a, entry);
+        // Stop if libarchive refuses the entry header.
+        if (archive_write_header(a, entry) != ARCHIVE_OK) {
+            error_add("Failed to write archive header\n");
+            archive_entry_free(entry);
+            break;
+        }
         if (S_ISREG(st.st_mode)) {
             fd = open(*filename, O_RDONLY);
             if (fd >= 0) {
+                // Propagate short writes instead of silently producing a
+                // truncated archive.
                 while ((len = read(fd, buff, sizeof(buff))) > 0) {
-                    archive_write_data(a, buff, len);
+                    if (archive_write_data(a, buff, (size_t) len) != len) {
+                        error_add("Failed to write archive data\n");
+                        break;
+                    }
                 }
                 close(fd);
             }

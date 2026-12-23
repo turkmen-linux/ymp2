@@ -11,6 +11,8 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+// Search repository package names and descriptions for arg, honoring the
+// --package/--source filters and colorizing the matched substring.
 static int search_package(const char *arg, Repository **repos) {
     for (size_t i = 0; repos[i]; i++) {
         for (size_t j = 0; j < repos[i]->package_count; j++) {
@@ -43,6 +45,8 @@ static int search_package(const char *arg, Repository **repos) {
     return 0;
 }
 
+// Search installed package file manifests. Manifest lines carry a 41-byte
+// hash prefix followed by the package-relative path.
 static int file_search(const char *arg) {
     char *destdir = get_value("DESTDIR");
     char filesdir[PATH_MAX];
@@ -80,7 +84,11 @@ static int file_search(const char *arg) {
     return status;
 }
 
+// Search installed package metadata and return success only if at least one
+// installed package matched.
 static int search_installed_package(const char *arg) {
+    // Return success only if at least one installed package matched.
+    bool found = false;
     char *destdir = get_value("DESTDIR");
     char *metadata = build_string("%s/%s/metadata", destdir, STORAGE);
     char *metadata_dir = metadata;
@@ -102,6 +110,7 @@ static int search_installed_package(const char *arg) {
                     const char *desc_text = desc ? desc : "";
                     if (strstr(name, arg) != NULL || strstr(desc_text, arg) != NULL) {
                         print("%s\t%s\n", name, desc_text);
+                        found = true;
                     }
                     free(desc);
                 }
@@ -115,23 +124,30 @@ static int search_installed_package(const char *arg) {
     }
     free(entries);
     free(metadata);
-    return 0;
+    return found ? 0 : 1;
 }
 
+// Dispatch search mode. Installed/file searches use OR semantics across
+// multiple terms; repository search returns 2 if repositories cannot load.
 static int search_main(char **args) {
+    // Search multiple terms with OR semantics: succeed if any term matched.
     if (get_bool("installed")) {
-        int ret = 0;
+        int ret = 1;
         for (size_t i = 0; args[i]; i++) {
-            ret += search_installed_package(args[i]);
+            if (search_installed_package(args[i]) == 0) {
+                ret = 0;
+            }
         }
-        return ret > 0 ? 1 : 0;
+        return ret;
     }
     if (get_bool("file")) {
-        int ret = 0;
+        int ret = 1;
         for (size_t i = 0; args[i]; i++) {
-            ret += file_search(args[i]);
+            if (file_search(args[i]) == 0) {
+                ret = 0;
+            }
         }
-        return ret > 0 ? 1 : 0;
+        return ret;
     }
     // Begin resolve
     Repository **repos = resolve_begin();
@@ -147,6 +163,7 @@ static int search_main(char **args) {
     return ret;
 }
 
+// Register the "search" operation and its CLI options.
 void search_init(OperationManager *manager) {
     Operation op;
     op.name = "search";

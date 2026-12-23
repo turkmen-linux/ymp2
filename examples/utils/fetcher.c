@@ -2,7 +2,7 @@
 
 #include <utils/fetcher.h>
 
-// Main function to demonstrate usage of fetch
+// Minimal demo: download a fixed URL to a local file using the fetcher API.
 int main(void) {
     const char *url = "http://example.com";  // URL of the file to download
     const char *path = "index.html";         // Output filename

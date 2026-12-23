@@ -9,6 +9,7 @@
 
 extern Ymp *global;
 
+// Print aliases, usage, description, and option lines for one operation.
 static void help_print(Operation op) {
     if (op.alias != NULL) {
         color_print(BOLD, COLOR_CYAN, "%s:", "Aliases");
@@ -26,6 +27,7 @@ static void help_print(Operation op) {
     }
 }
 
+// Look up a single operation; unknown names produce no output.
 static int help_op(char *name) {
     OperationManager *manager = global->manager;
     Operation op = get_operation_by_name(manager, name);
@@ -35,6 +37,8 @@ static int help_op(char *name) {
     return 0;
 }
 
+// Show help for requested operations, or a compact list of all operations
+// when none are requested.
 static int help_main(char **args) {
     if (get_bool("quiet")) {
         return 0;
@@ -56,6 +60,7 @@ static int help_main(char **args) {
     return 0;
 }
 
+// Register the "help" operation.
 void help_init(OperationManager *manager) {
     Operation op;
     op.name = "help";

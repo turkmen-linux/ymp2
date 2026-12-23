@@ -13,6 +13,8 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+// List packages available in configured repositories, prefixed with "i" when
+// installed and "r" when only available remotely. Deduplicates by name.
 static void list_available() {
     size_t i = 0;
     Repository **repos = resolve_begin();
@@ -52,11 +54,14 @@ static void list_available() {
     resolve_end(repos);
 }
 
+// List metadata files for installed packages under the package store.
 static void list_installed() {
     char *destdir = get_value("DESTDIR");
     char *metadata = build_string("%s/%s/metadata/", destdir, STORAGE);
     char **meta = listdir(metadata);
     for (size_t i = 0; meta[i]; i++) {
+        // Only .yaml metadata files represent packages; strip the extension
+        // to recover the package name.
         if (!endswith(meta[i], ".yaml")) {
             free(meta[i]);
             continue;
@@ -80,6 +85,7 @@ static void list_installed() {
     free(meta);
 }
 
+// List source packages available across all loaded repositories.
 static void list_sources() {
     Repository **repos = resolve_begin();
     if (repos == NULL) {
@@ -101,6 +107,8 @@ static void list_sources() {
     resolve_end(repos);
 }
 
+// List configured repositories with their URI and binary/source package
+// counts. The URI comes from sources.list.d, falling back to repo metadata.
 static void list_repositories() {
     char *destdir = get_value("DESTDIR");
     char *sources = build_string("%s/%s/sources.list.d", destdir, STORAGE);
@@ -160,6 +168,8 @@ static void list_repositories() {
     }
 }
 
+// Find a package by name, preferring an installed copy. Sets *owned when the
+// caller must package_unref() the result.
 static Package *list_lookup_package(const char *name, Repository **repos, bool *owned) {
     Package *pkg = package_new();
     if (pkg && package_load_from_installed(pkg, name)) {
@@ -181,6 +191,8 @@ static Package *list_lookup_package(const char *name, Repository **repos, bool *
     return NULL;
 }
 
+// Emit graphviz edges for a package and recurse into its dependencies,
+// using the seen set to break cycles and avoid duplicate traversal.
 static void list_digraph_package(const char *name, Repository **repos, array *seen) {
     if (!name || array_has(seen, name)) {
         return;
@@ -200,6 +212,7 @@ static void list_digraph_package(const char *name, Repository **repos, array *se
     }
 }
 
+// Print a standalone graphviz digraph for the requested root packages.
 static void list_digraph(char **args) {
     print("digraph {\n");
     print("rankdir=LR;\n");
@@ -219,6 +232,7 @@ static void list_digraph(char **args) {
     print("}\n");
 }
 
+// Dispatch to the selected listing mode.
 static int list_main(char **args) {
     if (get_bool("quiet")) {
         return 0;
@@ -237,6 +251,7 @@ static int list_main(char **args) {
     return 0;
 }
 
+// Register the "list" operation and its CLI options.
 void list_init(OperationManager *manager) {
     Operation op;
     op.name = "list";

@@ -15,6 +15,73 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+// Validate package-relative file paths, rejecting absolute paths and any ".."
+// traversal component.
+static bool quarantine_path_is_safe(const char *path) {
+    if (!path || path[0] == '\0' || path[0] == '/') {
+        return false;
+    }
+    const char *p = path;
+    while (*p) {
+        while (*p == '/') {
+            p++;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        size_t len = (size_t) (p - start);
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Ensure a relative symlink target does not resolve above the package root.
+static bool quarantine_symlink_target_is_safe(const char *link_path, const char *target) {
+    if (!target || target[0] == '/') {
+        return false;
+    }
+    int depth = -1;
+    for (const char *p = link_path; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        while (*p && *p != '/') {
+            p++;
+        }
+        depth++;
+    }
+    if (depth < 0) {
+        depth = 0;
+    }
+    for (const char *p = target; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        size_t len = (size_t) (p - start);
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (--depth < 0) {
+                return false;
+            }
+        } else if (!(len == 1 && start[0] == '.')) {
+            depth++;
+        }
+    }
+    return true;
+}
+
 // Function to validate metadata
 static int quarantine_validate_metadata(const char *name) {
     print(_("Validating metadata for: %s\n"), name);
@@ -107,8 +174,9 @@ static int quarantine_validate_files(const char *name) {
             line[--line_len] = '\0';
         }
 
-        // Check if the line is valid (length should be greater than 40)
-        if (strlen(line) <= 40) {
+        // Check if the line is valid (length should be greater than 40) and
+        // the recorded path cannot escape the package root.
+        if (strlen(line) <= 40 || !quarantine_path_is_safe(line + 41)) {
             status = 1;
             goto free_quarantine_validate_files;
         }
@@ -198,6 +266,11 @@ static int quarantine_validate_links(const char *name) {
         if (line[offset] == '\0') {
             continue;
         }
+        // Reject link entries with unsafe source paths before reading the target.
+        if (!quarantine_path_is_safe(line)) {
+            status = 1;
+            goto free_quarantine_validate_links;
+        }
         memset(actual_link, 0, sizeof(actual_link));
         memset(link_target, 0, sizeof(link_target));
         // Build link target
@@ -223,10 +296,11 @@ static int quarantine_validate_links(const char *name) {
             status = 1;
             goto free_quarantine_validate_links;
         }
-        // check link is absolute path
-        if (line[offset + 1] == '/') {
+        // check link does not escape the package root
+        if (line[offset + 1] == '/' ||
+            !quarantine_symlink_target_is_safe(line, line + offset + 1)) {
             status = 1;
-            warning(_("Absolute path symlink found: %s\n"), actual_link);
+            warning(_("Unsafe symlink target found: %s\n"), actual_link);
             goto free_quarantine_validate_links;
         }
     }
@@ -276,7 +350,8 @@ visible int quarantine_sync(const char *name) {
         while (line_len > 0 && line[line_len - 1] == '\n') {
             line[--line_len] = '\0';
         }
-        if (strlen(line) <= 40) {
+        // Skip malformed manifest entries and unsafe paths during sync.
+        if (strlen(line) <= 40 || !quarantine_path_is_safe(line + 41)) {
             continue;
         }
         line[40] = '/';
@@ -316,6 +391,11 @@ visible int quarantine_sync(const char *name) {
             continue;
         }
         line[offset] = '\0';
+        // Never recreate links with unsafe paths or targets on the filesystem.
+        if (!quarantine_path_is_safe(line) ||
+            !quarantine_symlink_target_is_safe(line, line + offset + 1)) {
+            continue;
+        }
         snprintf(target, sizeof(target), "%s/%s", destdir, line);
         debug("file: %s -> %s\n", line + offset + 1, target);
         // create parent directory if not exists
@@ -465,42 +545,62 @@ visible bool quarantine_validate() {
     } else {
         // Create a new job queue
         jobs *j = jobs_new();
-
-        // Iterate through each metadata file
-        for (size_t i = 0; metadatas[i]; i++) {
-            // Check if the file has a .yaml extension
-            if (endswith(metadatas[i], ".yaml")) {
-                // Remove the .yaml extension for processing
-                metadatas[i][strlen(metadatas[i]) - 5] = '\0';
-                // Add a job to validate the corresponding files
-                jobs_add(j, (callback) quarantine_validate_metadata, basename(metadatas[i]), NULL);
-                jobs_add(j, (callback) quarantine_validate_files, basename(metadatas[i]), NULL);
-                jobs_add(j, (callback) quarantine_validate_links, basename(metadatas[i]), NULL);
+        // Treat job-manager allocation failure as a validation failure.
+        if (!j) {
+            error_add(_("Failed to allocate quarantine validation jobs.\n"));
+            status = true;
+        } else {
+            // Iterate through each metadata file
+            for (size_t i = 0; metadatas[i]; i++) {
+                // Check if the file has a .yaml extension
+                if (endswith(metadatas[i], ".yaml")) {
+                    // Remove the .yaml extension for processing
+                    metadatas[i][strlen(metadatas[i]) - 5] = '\0';
+                    // Add a job to validate the corresponding files
+                    jobs_add(j, (callback) quarantine_validate_metadata, basename(metadatas[i]), NULL);
+                    jobs_add(j, (callback) quarantine_validate_files, basename(metadatas[i]), NULL);
+                    jobs_add(j, (callback) quarantine_validate_links, basename(metadatas[i]), NULL);
+                }
             }
-        }
 
-        // Run the jobs and check for failures
-        jobs_run(j);
-        status = j->failed;  // Capture the failure status
-        jobs_unref(j);       // Unreference the job queue
+            // Run the jobs and check for failures
+            jobs_run(j);
+            status = j->failed;  // Capture the failure status
+            jobs_unref(j);       // Unreference the job queue
+        }
     }
 
     // create leftover array
     array *leftover = array_new();
+    // Release the metadata list before returning if allocation failed.
+    if (!leftover) {
+        for (size_t i = 0; metadatas[i]; i++) {
+            free(metadatas[i]);
+        }
+        free(metadatas);
+        free(metadata);
+        return false;
+    }
 
     // Sync if validation sucessfully
     if (!status) {
         jobs *j = jobs_new();
-        j->fail_stop = false;  // dont stop when one fails
-        // Iterate through each metadata file
-        for (size_t i = 0; metadatas[i]; i++) {
-            calculate_leftovers(leftover, basename(metadatas[i]));
-            jobs_add(j, (callback) quarantine_sync, basename(metadatas[i]), NULL);
+        // Fail the sync phase cleanly if its job manager cannot be created.
+        if (!j) {
+            error_add(_("Failed to allocate quarantine sync jobs.\n"));
+            status = true;
+        } else {
+            j->fail_stop = false;  // dont stop when one fails
+            // Iterate through each metadata file
+            for (size_t i = 0; metadatas[i]; i++) {
+                calculate_leftovers(leftover, basename(metadatas[i]));
+                jobs_add(j, (callback) quarantine_sync, basename(metadatas[i]), NULL);
+            }
+            // Run the jobs and check for failures
+            jobs_run(j);
+            status = j->failed;  // Capture the failure status
+            jobs_unref(j);       // Unreference the job queue
         }
-        // Run the jobs and check for failures
-        jobs_run(j);
-        status = j->failed;  // Capture the failure status
-        jobs_unref(j);       // Unreference the job queue
     }
 
     // remove leftovers

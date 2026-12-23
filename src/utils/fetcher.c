@@ -26,9 +26,12 @@ typedef struct {
 } fetcher;
 
 static size_t write_data(const void *ptr, size_t size, size_t nmemb, void *stream) {
-    size_t copy = fwrite(ptr, size, nmemb, ((fetcher *) stream)->fp);
-    ((fetcher *) stream)->cur_size += copy;
-    return copy;
+    fetcher *f = (fetcher *) stream;
+    size_t written = fwrite(ptr, size, nmemb, f->fp);
+    // libcurl expects the number of bytes consumed, not the number of items.
+    size_t bytes = written * size;
+    f->cur_size += bytes;
+    return bytes;
 }
 
 static int progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
@@ -43,6 +46,13 @@ static int progress_callback(void *clientp, curl_off_t dltotal, curl_off_t dlnow
 
 static bool fetch_internal(const char *url, const char *path, FetchProgressCallback cb, void *userdata, bool silent) {
     debug("Fetch: %s -> %s\n", url, path);
+    // Reject missing endpoints before creating any download state.
+    if (!url || !path) {
+        if (!silent) {
+            error_add(_("Invalid download source or destination.\n"));
+        }
+        return false;
+    }
     fetcher *fetch = calloc(1, sizeof(fetcher));
 
     if (!fetch) {
@@ -84,7 +94,9 @@ static bool fetch_internal(const char *url, const char *path, FetchProgressCallb
 
     /* Download into a temporary file in the target directory and atomically
        replace the target only after a successful transfer. */
-    char *tmp_path = build_string("%s.tmp.%p", path, (void *) fetch);
+    // mkstemp creates a unique temporary file with safe permissions and avoids
+    // predictable-name collisions between concurrent downloads.
+    char *tmp_path = build_string("%s.tmp.XXXXXX", path);
     if (!tmp_path) {
         if (!silent) {
             error_add(_("Failed to allocate download path.\n"));
@@ -94,7 +106,20 @@ static bool fetch_internal(const char *url, const char *path, FetchProgressCallb
         return false;
     }
 
-    fetch->fp = fopen(tmp_path, "wb");
+    int tmp_fd = mkstemp(tmp_path);
+    if (tmp_fd < 0) {
+        if (!silent) {
+            perror("Failed to open file");
+            char *msg = build_string(_("Failed to open file for writing: %s\n"), path);
+            error_add(msg);
+            free(msg);
+        }
+        free(tmp_path);
+        curl_easy_cleanup(fetch->curl);
+        free(fetch);
+        return false;
+    }
+    fetch->fp = fdopen(tmp_fd, "wb");
     if (fetch->fp == NULL) {
         if (!silent) {
             perror("Failed to open file");
@@ -102,6 +127,8 @@ static bool fetch_internal(const char *url, const char *path, FetchProgressCallb
             error_add(msg);
             free(msg);
         }
+        // fdopen failed, so the descriptor still has to be closed manually.
+        close(tmp_fd);
         unlink(tmp_path);
         free(tmp_path);
         curl_easy_cleanup(fetch->curl);
@@ -120,6 +147,8 @@ static bool fetch_internal(const char *url, const char *path, FetchProgressCallb
         curl_easy_setopt(fetch->curl, CURLOPT_USERAGENT, useragent);
     }
     curl_easy_setopt(fetch->curl, CURLOPT_URL, url);
+    // Treat HTTP 4xx/5xx responses as failures rather than saving error bodies.
+    curl_easy_setopt(fetch->curl, CURLOPT_FAILONERROR, 1L);
     curl_easy_setopt(fetch->curl, CURLOPT_WRITEFUNCTION, write_data);
     curl_easy_setopt(fetch->curl, CURLOPT_WRITEDATA, fetch);
     curl_easy_setopt(fetch->curl, CURLOPT_FOLLOWLOCATION, 1L);

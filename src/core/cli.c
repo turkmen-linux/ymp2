@@ -15,9 +15,12 @@
 #define red "\033[31;1m"
 #define nop "\033[0m"
 
+// CLI entry point: handle --version, load config, parse arguments into an
+// operation, then run and clean up the Ymp context.
 visible int ymp_main(int argc, char **argv) {
     Ymp *ymp = ymp_init();  // Create ymp context
     if (argc > 1 && iseq(argv[1], "--version")) {
+        // Version banner also supports an optional --flag easter egg.
         color_print(BOLD, COLOR_RED, "YMP");
         print("    : %serli ve %silli %sackage manager\n",
               red "Y" nop, red "M" nop, red "P" nop);
@@ -34,6 +37,8 @@ visible int ymp_main(int argc, char **argv) {
         ymp_unref(ymp);
         return 0;
     }
+    // Invocation name determines whether an interactive shell is expected when
+    // no operation is supplied.
     const char *prog = strrchr(argv[0], '/');
     prog = prog ? prog + 1 : argv[0];
     bool as_ympsh = iseq(prog, "ympsh");
@@ -52,6 +57,8 @@ visible int ymp_main(int argc, char **argv) {
     if (variable_get_value(ymp->variables, "config")[0] != '\0') {
         ymp_reload_config();
     }
+    // Parse remaining tokens after configuration has been applied. A first
+    // argument that names a file is executed as a script via the shell op.
     char **args = argc > 1 ? parse_args(argv + 1, false) : NULL;
     if (!args || !args[0]) {
         if (as_ympsh) {

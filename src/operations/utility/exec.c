@@ -6,9 +6,12 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+// Resolve the command in PATH, execute it (optionally silently), and expose
+// its return code through the EXIT_CODE variable for scripts.
 static int exec_fn(char **args) {
     char *orig = args[0];
     char *cmd = which(args[0]);
+    // Temporarily replace argv[0] with the resolved path, then restore it.
     args[0] = cmd;
     int ret = get_bool("silent") ? run_args_silent(args) : run_args(args);
     args[0] = orig;
@@ -19,6 +22,7 @@ static int exec_fn(char **args) {
     return ret;
 }
 
+// Register the "exec" operation.
 void exec_init(OperationManager *manager) {
     Operation op;
     op.name = "exec";

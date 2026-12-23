@@ -3,6 +3,8 @@
 
 #include <core/ymp.h>
 #include <utils/color.h>
+// Print arguments separated by single spaces, followed by a newline.
+// --quiet suppresses all output while still succeeding.
 static int print(void **args) {
     if (get_bool("quiet")) {
         return 0;
@@ -18,6 +20,7 @@ static int print(void **args) {
     return 0;
 }
 
+// Register the "print" (echo) operation.
 void print_init(OperationManager *manager) {
     Operation op;
     op.name = "print";

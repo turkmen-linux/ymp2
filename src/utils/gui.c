@@ -24,6 +24,8 @@ void gui_force_update(void);
 
 static volatile sig_atomic_t resize_pending = 0;
 
+// Apply a pending terminal resize: reset ncurses state, force the current
+// dialog to redraw, and inject a KEY_RESIZE event so input loops notice.
 void gui_handle_resize(void) {
     if (resize_pending) {
         resize_pending = 0;
@@ -37,12 +39,13 @@ void gui_handle_resize(void) {
 
 static void handle_resize(int sig) {
     (void) sig;
+    // Defer all ncurses work to the main loop; only set a flag in the signal
+    // handler to keep it async-signal-safe.
     resize_pending = 1;
-    if (current_display != GUI_DISPLAY_PROGRESS) {
-        gui_handle_resize();
-    }
 }
 
+// Initialize ncurses and color pairs once. Returns false for non-interactive
+// terminals or TERM=dumb so callers can fall back to plain output.
 bool init_ncurses(void) {
     pthread_mutex_lock(&gui_mutex);
     if (initialized) {
@@ -80,6 +83,7 @@ bool init_ncurses(void) {
     return true;
 }
 
+// Create (or replace) the shared dialog window centered on the screen.
 void center_window(int w, int h) {
     int screen_w, screen_h;
     getmaxyx(stdscr, screen_h, screen_w);
@@ -103,6 +107,7 @@ void center_window(int w, int h) {
     box(win, 0, 0);
 }
 
+// Draw newline-separated text into the shared window, clipped to its height.
 void draw_text(const char *text, int y_start, bool center) {
     if (!win || !text)
         return;
@@ -124,6 +129,7 @@ void draw_text(const char *text, int y_start, bool center) {
     free(text_copy);
 }
 
+// Tear down the dialog window and leave ncurses mode safely.
 void cleanup(void) {
     pthread_mutex_lock(&gui_mutex);
     if (win) {
@@ -139,6 +145,7 @@ void cleanup(void) {
     pthread_mutex_unlock(&gui_mutex);
 }
 
+// Public wrappers around ncurses initialization and cleanup.
 visible bool gui_init(void) {
     return init_ncurses();
 }
@@ -147,6 +154,7 @@ visible void gui_end(void) {
     cleanup();
 }
 
+// Resize if needed, then redraw whichever dialog type is currently active.
 void gui_force_update(void) {
     gui_handle_resize();
     switch (current_display) {

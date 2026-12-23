@@ -6,6 +6,7 @@
 
 #include <core/operations.h>
 #include <core/ymp.h>
+#include <utils/error.h>
 #include <utils/fetcher.h>
 #include <utils/file.h>
 #include <utils/gui.h>
@@ -14,6 +15,7 @@
 
 static VariableManager *vars;
 
+// Progress callback forwarded from the fetcher to the corresponding GUI bar.
 static void fetch_progress_cb(const char *url, size_t downloaded, size_t total, void *userdata) {
     (void) url;
     char *id = (char *) userdata;
@@ -27,6 +29,8 @@ typedef struct {
     char *id;
 } download_job_t;
 
+// Worker callback: register a progress bar, download one file, then release
+// the per-job state.
 static int download_job_cb(void *ctx, void *args) {
     (void) args;
     download_job_t *dl = (download_job_t *) ctx;
@@ -45,6 +49,8 @@ static int download_job_cb(void *ctx, void *args) {
     return ok ? 0 : 1;
 }
 
+// Download one URL to stdout when no --target is given (ymp1 compatibility),
+// otherwise download all URLs in parallel into the target directory.
 static int fetch_fn(void **args) {
     const char *target = variable_get_value(vars, "target");
     char **links = (char **) args;
@@ -85,6 +91,7 @@ static int fetch_fn(void **args) {
         target = curdir;
     }
 
+    // Parallel batch mode: initialize the GUI and schedule one job per URL.
     gui_init();
 
     jobs *j = jobs_new();
@@ -103,18 +110,30 @@ static int fetch_fn(void **args) {
 
         const char *base = strrchr(links[i], '/');
         base = base ? base + 1 : links[i];
+        // Reject basenames that would escape or ambiguously name the target.
+        if (!base || base[0] == '\0' || strcmp(base, ".") == 0 ||
+            strcmp(base, "..") == 0) {
+            error_add(_("Invalid download target name.\n"));
+            free(dl);
+            break;
+        }
 
-        char target_file[PATH_MAX + strlen(links[i]) + 1];
-        snprintf(target_file, sizeof(target_file), "%s/%s", target, base);
-        dl->target_file = strdup(target_file);
-
+        // Build the destination on the heap to avoid large stack buffers.
+        dl->target_file = build_string("%s/%s", target, base);
         char id[32];
         snprintf(id, sizeof(id), "fetch_%zu", i);
         dl->id = strdup(id);
+        if (!dl->target_file || !dl->id) {
+            free(dl->target_file);
+            free(dl->id);
+            free(dl);
+            break;
+        }
 
         jobs_add(j, (callback) download_job_cb, dl, NULL);
     }
 
+    // Wait for all downloads and map any worker failure to exit status 1.
     jobs_run(j);
     int status = j->failed ? 1 : 0;
     jobs_unref(j);
@@ -123,6 +142,7 @@ static int fetch_fn(void **args) {
     return status;
 }
 
+// Register the "fetch" operation and its CLI options.
 visible void plugin_init(Ymp *ymp) {
     vars = ymp->variables;
     Operation op;

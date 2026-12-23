@@ -23,6 +23,7 @@ typedef struct {
     uid_t uid;          /* host uid mapped to root */
     gid_t gid;          /* host gid mapped to root */
     array *binds;       /* registered mounts as "src target" strings */
+    array *ro_binds;    /* registered read-only bind mounts */
     bool network;       /* share the host network */
 } sandbox_handle_t;
 
@@ -70,6 +71,18 @@ void sandbox_unref(sandbox_handle_t *sandbox);
  * The mount is applied later by sandbox_apply().
  */
 void sandbox_configure_bind(sandbox_handle_t *sandbox, const char *src, const char *target);
+
+/**
+ * @brief Registers a read-only bind mount into the sandbox.
+ *
+ * The bind mount is remounted read-only after mounting and is applied later
+ * by sandbox_apply().
+ *
+ * @param sandbox The sandbox handle.
+ * @param src Host path to bind mount.
+ * @param target Absolute mount point inside the sandbox root.
+ */
+void sandbox_configure_bind_ro(sandbox_handle_t *sandbox, const char *src, const char *target);
 
 /**
  * @brief Enables network access in the sandbox.

@@ -28,6 +28,7 @@
 #define PATH_MAX 4096
 #endif
 
+// Free a NULL-terminated array of heap-allocated strings.
 static void free_strings(char **list) {
     if (!list) {
         return;
@@ -38,6 +39,8 @@ static void free_strings(char **list) {
     free(list);
 }
 
+// Resolve the target root for Debian storage. Prefer DESTDIR, but fall back
+// to lowercase "destdir" when DESTDIR is unset or still the default "/".
 static const char *debian_destdir(void) {
     char *dest = get_value("DESTDIR");
     if (!dest || strlen(dest) == 0 || strcmp(dest, "/") == 0) {
@@ -52,10 +55,17 @@ static const char *debian_destdir(void) {
     return dest;
 }
 
+// Build a path under <DESTDIR>/<STORAGE> with the given suffix.
 static char *debian_storage_path(const char *suffix) {
     return build_string("%s/%s%s", debian_destdir(), STORAGE, suffix);
 }
 
+// Recursively walk `rel` and collect:
+//   - paths: all entries (used for tar archives)
+//   - files: "sha1 path" manifest lines
+//   - md5s:  "md5  path" md5sums lines
+//   - links: "path target" symlink lines
+// skip_top optionally excludes a top-level entry (e.g. DEBIAN).
 static void collect_entries(const char *rel, array *paths, array *files, array *links, array *md5s, const char *skip_top) {
     char *dir = (rel && rel[0]) ? strdup(rel) : strdup(".");
     char **entries = listdir(dir);
@@ -120,12 +130,16 @@ static void collect_entries(const char *rel, array *paths, array *files, array *
     free(entries);
 }
 
+// Concatenate all lines from the array and write them to path.
 static void write_array_file(const char *path, array *lines) {
     char *data = array_get_string(lines);
     writefile(path, data ? data : "");
     free(data);
 }
 
+// Extract a .deb archive: unpack the outer ar container, then expand
+// control.tar.* into <target>/DEBIAN and data.tar.* into <target>. The inner
+// archives and debian-binary are removed after extraction.
 visible bool deb_extract(const char *package, const char *target) {
     if (!package || !target) {
         error_add(_("Debian package and target directory must be specified.\n"));
@@ -205,6 +219,11 @@ visible bool deb_extract(const char *package, const char *target) {
     return status;
 }
 
+// Build a .deb package from a directory tree:
+//   - data.tar.xz contains everything except DEBIAN/
+//   - control.tar.xz contains DEBIAN/
+//   - md5sums is generated for the data files
+//   - all three members are wrapped in an ar archive.
 visible bool deb_create(const char *path, const char *output) {
     if (!path || !output) {
         error_add(_("Debian package directory and output directory must be specified.\n"));
@@ -248,6 +267,8 @@ visible bool deb_create(const char *path, const char *output) {
     char *binaryfile = NULL;
     char *target = NULL;
 
+    // Work from inside the source directory so manifest/archive paths are
+    // package-relative rather than absolute.
     if (chdir(src) != 0) {
         char *msg = build_string(_("Failed to change directory to: %s\n"), src);
         error_add(msg);
@@ -333,8 +354,10 @@ deb_create_cleanup:
     return status;
 }
 
+// Cached line array for the downloaded source-package catalog.
 static array *catalog_cache = NULL;
 
+// Drop the in-memory catalog cache (called after updating the catalog file).
 static void catalog_cache_clear(void) {
     if (catalog_cache) {
         array_unref(catalog_cache);
@@ -342,6 +365,8 @@ static void catalog_cache_clear(void) {
     }
 }
 
+// Load the catalog file lazily, split it into non-empty lines, and cache the
+// result. Reports an error and exits if the catalog has not been generated.
 static array *catalog_get_lines(void) {
     if (catalog_cache) {
         return catalog_cache;
@@ -374,6 +399,8 @@ static array *catalog_get_lines(void) {
     return catalog_cache;
 }
 
+// Map a Debian dependency expression (e.g. "foo (>= 1.0) | bar") to the
+// source package name recorded in the catalog. Returns an allocated string.
 visible char *find_debian_pkgname_from_catalog(const char *fname) {
     if (!fname) {
         return strdup("");
@@ -399,9 +426,10 @@ visible char *find_debian_pkgname_from_catalog(const char *fname) {
         char *needle = build_string(" %s ", name);
         size_t len = 0;
         char **items = array_get(lines, &len);
-        for (size_t i = 0; i < len; i++) {
+        // Guard the allocation and line lookup before scanning the catalog.
+        for (size_t i = 0; needle && items && i < len; i++) {
             char *line = build_string("%s ", items[i]);
-            if (strstr(line, needle)) {
+            if (line && strstr(line, needle)) {
                 char *colon = strchr(items[i], ':');
                 if (colon) {
                     char *src = calloc(1, (size_t) (colon - items[i]) + 1);
@@ -428,6 +456,7 @@ visible char *find_debian_pkgname_from_catalog(const char *fname) {
     return result ? result : strdup("");
 }
 
+// Decompress a gzip file by piping it through gzip/gunzip in a child process.
 static bool gzip_decompress_file(const char *src, const char *dst) {
     int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (out < 0) {
@@ -464,6 +493,8 @@ static bool gzip_decompress_file(const char *src, const char *dst) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+// Download Debian's Sources.gz index, extract Package:/Binary: mappings, and
+// rewrite the local catalog as "source : binary1 binary2" lines.
 visible bool debian_update_catalog(void) {
     char *mirror = strdup(get_value("mirror"));
     if (!mirror || strlen(mirror) == 0) {
@@ -512,6 +543,8 @@ visible bool debian_update_catalog(void) {
         free(msg);
         goto debian_update_catalog_cleanup;
     }
+    // Parse stanza-by-stanza: remember the Package field and emit one catalog
+    // line per Binary field.
     char *line = data;
     while (line && *line) {
         char *newline = strchr(line, '\n');
@@ -559,6 +592,8 @@ debian_update_catalog_cleanup:
     return status;
 }
 
+// Normalize dependency names using /etc/debian-names.yaml (or the bundled
+// resource), map python3-* to py3-*, and remove duplicates.
 static array *debian_packagename_fix(array *names) {
     array *result = array_new();
     char *data = NULL;
@@ -623,6 +658,8 @@ static array *debian_packagename_fix(array *names) {
     return result;
 }
 
+// Convert an extracted Debian tree's DEBIAN/control file into ymp's
+// metadata.yaml format, including normalized dependency entries.
 visible bool create_debian_metadata(const char *path) {
     if (!path) {
         error_add(_("Debian package path must be specified.\n"));
@@ -659,6 +696,12 @@ visible bool create_debian_metadata(const char *path) {
         char *var = strip(var_raw);
         free(var_raw);
         char *val = strip(colon + 1);
+        // Ignore malformed control-file fields with missing key or value.
+        if (!var || !val) {
+            free(var);
+            free(val);
+            continue;
+        }
         if (iseq(var, "Package")) {
             free(name);
             name = strdup(val);
@@ -729,6 +772,8 @@ visible bool create_debian_metadata(const char *path) {
     return true;
 }
 
+// Choose the output .ymp path for a converted Debian package, using --output
+// or --target when set, otherwise beside the source .deb file.
 static char *debian_convert_target(const char *file) {
     char *real = realpath(file, NULL);
     const char *src = real ? real : file;
@@ -755,6 +800,9 @@ static char *debian_convert_target(const char *file) {
     return target;
 }
 
+// Convert a .deb into a ymp package archive. The generated package contains
+// metadata.yaml, file/link manifests, and data.tar.gz with the payload.
+// Returns the allocated output path on success or NULL on failure.
 visible char *debian_convert_package(const char *file) {
     if (!file) {
         error_add(_("Debian package file must be specified.\n"));
@@ -797,6 +845,7 @@ visible char *debian_convert_package(const char *file) {
     char *target = NULL;
     bool ok = false;
 
+    // Extract, generate metadata and manifests, then package into a zip.
     if (!deb_extract(real, output)) {
         goto convert_cleanup;
     }
@@ -879,6 +928,7 @@ visible char *debian_convert_package(const char *file) {
     }
 
 convert_cleanup:
+    // Restore cwd, free temporary arrays/paths, and remove the build root.
     if (chdir(curdir) != 0) {
         perror("chdir");
     }
@@ -904,6 +954,7 @@ convert_cleanup:
     return ok ? target : NULL;
 }
 
+// Simple success/failure wrapper around debian_convert_package().
 visible bool debian_convert(const char *file) {
     char *target = debian_convert_package(file);
     if (!target) {

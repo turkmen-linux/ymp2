@@ -12,6 +12,8 @@
 #include <utils/gui.h>
 #include <utils/string.h>
 
+// Return a duplicated variable value, or a duplicated default if it is unset
+// or empty.
 static char *str_or_def(const char *val, const char *def) {
     char *f = get_value(val);
     if (f != NULL && strlen(f) > 0) {
@@ -20,6 +22,7 @@ static char *str_or_def(const char *val, const char *def) {
     return strdup(def);
 }
 
+// Extract a simple "key = value" setting from ~/.gitconfig, or "" if absent.
 static char *gitconfig_value(const char *variable) {
     const char *home = getenv("HOME");
     if (!home) {
@@ -56,11 +59,15 @@ static char *gitconfig_value(const char *variable) {
     return ret;
 }
 
+// Convenience macro for adding a freshly allocated string to an array and
+// freeing the temporary: array_add() makes its own copy of the value.
 #define array_add_free(A, B) \
     tmp = B;                 \
     array_add(A, tmp);       \
     free(tmp);
 
+// Generate a ympbuild shell script from CLI variables and write it to the
+// output directory (or current directory). Optionally confirm with the user.
 static int template_main(char **args) {
     (void) args;
     char *name = str_or_def("name", "");
@@ -85,6 +92,21 @@ static int template_main(char **args) {
     free(maint_d);
 
     array *out = array_new();
+    // Free all collected fields if the output buffer cannot be created.
+    if (!out) {
+        free(name);
+        free(version);
+        free(homepage);
+        free(description);
+        free(email);
+        free(maintainer);
+        free(license);
+        free(source);
+        free(depends);
+        free(makedepends);
+        return 1;
+    }
+    // Build the template script line by line in a dynamically sized array.
     char *tmp = NULL;
     array_add(out, "#!/usr/bin/env bash\n");
     array_add_free(out, build_string("name='%s'\n", name));
@@ -109,6 +131,8 @@ static int template_main(char **args) {
     if (strlen(source) > 0) {
         array_add(out, "cd $name-$version\n\n");
     }
+    // Emit setup/build/package functions for the selected build system;
+    // unknown build types get no-op functions as a skeleton.
     const char *buildtype = get_value("build-type");
     if (!buildtype || strlen(buildtype) == 0 || iseq(buildtype, "autotool")) {
         array_add(out, "setup () {\n"
@@ -167,6 +191,7 @@ static int template_main(char **args) {
                        "}\n"
                        "\n");
     }
+    // Join all lines into one script buffer and free the temporary pieces.
     size_t len = 0;
     char **parts = array_get(out, &len);
     char *data = join("", parts);
@@ -184,6 +209,7 @@ static int template_main(char **args) {
             goto template_free;
         }
     }
+    // Resolve the output directory against cwd when it is relative.
     char *output = get_value("output");
     char target[4096];
     if (output && strlen(output) > 0) {
@@ -213,6 +239,7 @@ static int template_main(char **args) {
     free(ympbuild);
     free(data);
 template_free:
+    // Shared cleanup for both success and user-cancelled paths.
     free(name);
     free(version);
     free(homepage);
@@ -226,6 +253,7 @@ template_free:
     return 0;
 }
 
+// Register the "template" operation and its CLI options.
 void template_init(OperationManager *manager) {
     Operation op;
     op.name = "template";

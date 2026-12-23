@@ -37,15 +37,20 @@ visible bool isdir(const char *path) {
 
 visible void create_dir(const char *dir) {
     debug("create directory: %s\n", dir);
+    if (!dir || dir[0] == '\0') {
+        return;
+    }
     char tmp[PATH_MAX];
     char *p = NULL;
-    size_t len;
+    // Refuse truncated paths instead of creating the wrong directory.
+    int written = snprintf(tmp, sizeof(tmp), "%s", dir);
+    if (written < 0 || (size_t) written >= sizeof(tmp)) {
+        return;
+    }
+    size_t len = strlen(tmp);
 
-    snprintf(tmp, sizeof(tmp), "%s", dir);
-    len = strlen(tmp);
-
-    // Remove trailing slash if present
-    if (len > 0 && tmp[len - 1] == '/') {
+    // Remove trailing slash if present, but keep the root directory "/".
+    if (len > 1 && tmp[len - 1] == '/') {
         tmp[len - 1] = '\0';
     }
 
@@ -241,7 +246,8 @@ visible char *getoutput_unshare(char *argv[], int flags) {
 visible bool copy_file(const char *sourceFile, const char *destFile) {
     debug("Copy file: %s -> %s\n", sourceFile, destFile);
     int source, dest;
-    char buffer[1024 * 1024];  // Buffer to hold data (1MB)
+    // A smaller stack buffer keeps copy_file safe on threads with modest stacks.
+    char buffer[64 * 1024];
     ssize_t bytesRead;
 
     struct stat statbuf;
@@ -309,18 +315,49 @@ visible bool copy_file(const char *sourceFile, const char *destFile) {
         return false;
     }
 
-    // Copy the file content
-    while ((bytesRead = read(source, buffer, sizeof(buffer))) > 0) {
-        ssize_t written = write(dest, buffer, bytesRead);
-        if (written < 0) {
-            perror("Error writing file");
-            char *msg = build_string("Failed to write destination file: %s\n", destFile ? destFile : "");
-            error_add(msg);
-            free(msg);
-            close(source);
-            close(dest);
-            return false;
+    // Copy the file content, retrying interrupted calls and handling partial
+    // writes so the entire source is copied without data loss.
+    while (1) {
+        bytesRead = read(source, buffer, sizeof(buffer));
+        if (bytesRead < 0 && errno == EINTR) {
+            continue;
         }
+        if (bytesRead <= 0) {
+            break;
+        }
+        ssize_t offset = 0;
+        while (offset < bytesRead) {
+            ssize_t written = write(dest, buffer + offset, (size_t) (bytesRead - offset));
+            if (written < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                perror("Error writing file");
+                char *msg = build_string("Failed to write destination file: %s\n", destFile ? destFile : "");
+                error_add(msg);
+                free(msg);
+                close(source);
+                close(dest);
+                return false;
+            }
+            if (written == 0) {
+                char *msg = build_string("Failed to write destination file: %s\n", destFile ? destFile : "");
+                error_add(msg);
+                free(msg);
+                close(source);
+                close(dest);
+                return false;
+            }
+            offset += written;
+        }
+    }
+    if (bytesRead < 0) {
+        char *msg = build_string("Failed to read source file: %s\n", sourceFile ? sourceFile : "");
+        error_add(msg);
+        free(msg);
+        close(source);
+        close(dest);
+        return false;
     }
 
     // Close the files
@@ -358,24 +395,26 @@ visible bool copy_directory(const char *sourceDir, const char *destDir) {
             continue;
         }
 
-        char sourcePath[1024];
-        char destPath[1024];
-
-        snprintf(sourcePath, sizeof(sourcePath), "%s/%s", sourceDir, entry->d_name);
-        snprintf(destPath, sizeof(destPath), "%s/%s", destDir, entry->d_name);
-
-        if (entry->d_type == DT_DIR) {
-            // Recursively copy the directory
-            if (!copy_directory(sourcePath, destPath)) {
-                closedir(dir);
-                return false;
-            }
-        } else {
-            // Copy the file
-            if (!copy_file(sourcePath, destPath)) {
-                closedir(dir);
-                return false;
-            }
+        // Allocate child paths dynamically so deep or long paths are not cut
+        // off by fixed-size stack buffers.
+        char *sourcePath = build_string("%s/%s", sourceDir, entry->d_name);
+        char *destPath = build_string("%s/%s", destDir, entry->d_name);
+        if (!sourcePath || !destPath) {
+            free(sourcePath);
+            free(destPath);
+            closedir(dir);
+            return false;
+        }
+        // lstat identifies real directories without following symlinked ones.
+        struct stat entry_st;
+        bool is_dir = lstat(sourcePath, &entry_st) == 0 && S_ISDIR(entry_st.st_mode);
+        bool ok = is_dir ? copy_directory(sourcePath, destPath)
+                         : copy_file(sourcePath, destPath);
+        free(sourcePath);
+        free(destPath);
+        if (!ok) {
+            closedir(dir);
+            return false;
         }
     }
 
@@ -403,23 +442,38 @@ visible bool move_file(const char *src, const char *dest) {
 }
 
 visible char *sreadlink(const char *path) {
-    // Buffer size for the target path
-    ssize_t bufsize = 1024;  // You can adjust this size as needed
+    // Grow the buffer until readlink reports that the whole target fit.
+    size_t bufsize = 256;
     char *buf = calloc(bufsize, sizeof(char));
     if (buf == NULL) {
         perror("calloc");
-        return NULL;  // Return NULL if memory allocation fails
+        return NULL;
     }
 
-    ssize_t len = readlink(path, buf, bufsize - 1);
-    if (len == -1) {
-        perror("readlink");
-        free(buf);    // Free the allocated memory on error
-        return NULL;  // Return NULL on error
+    while (1) {
+        ssize_t len = readlink(path, buf, bufsize - 1);
+        if (len == -1) {
+            perror("readlink");
+            free(buf);
+            return NULL;
+        }
+        if ((size_t) len < bufsize - 1) {
+            buf[len] = '\0';
+            return buf;
+        }
+        // Cap growth to avoid unbounded allocation on pathological links.
+        if (bufsize >= 1024 * 1024) {
+            free(buf);
+            return NULL;
+        }
+        bufsize *= 2;
+        char *tmp = realloc(buf, bufsize);
+        if (!tmp) {
+            free(buf);
+            return NULL;
+        }
+        buf = tmp;
     }
-
-    buf[len] = '\0';  // Null-terminate the string
-    return buf;       // Return the dynamically allocated string
 }
 
 visible bool remove_all(const char *path) {
@@ -438,7 +492,6 @@ visible bool remove_all(const char *path) {
         }
 
         // Look for sub directories
-        char buf[4096];
         const struct dirent *e;
         while ((e = readdir(dir))) {
             // Skip ./ and ../
@@ -446,9 +499,15 @@ visible bool remove_all(const char *path) {
                 continue;
             }
 
-            // Remove sub directories
-            snprintf(buf, sizeof(buf), "%s/%s", path, e->d_name);
-            if (!remove_all(buf)) {
+            // Remove each child using an allocated path to avoid truncation.
+            char *child = build_string("%s/%s", path, e->d_name);
+            if (!child) {
+                closedir(dir);
+                return false;
+            }
+            bool removed = remove_all(child);
+            free(child);
+            if (!removed) {
                 closedir(dir);
                 return false;
             }
@@ -476,11 +535,12 @@ visible bool is_elf(const char *path) {
     if (f == NULL) {
         return false;
     }
-    char buf[4];
-    int rc = fread(&buf, sizeof(char), 4, f);
-    (void) rc;
-
-    bool ret = (buf[0] == '\x7f' && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F');
+    // Zero-initialize and require a full ELF magic read before comparing.
+    char buf[4] = { 0 };
+    size_t rc = fread(buf, sizeof(char), 4, f);
     fclose(f);
-    return ret;
+    if (rc != 4) {
+        return false;
+    }
+    return (buf[0] == '\x7f' && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F');
 }

@@ -19,32 +19,60 @@ typedef struct _worker_job {
 static void *worker_thread(void *arg) {
     worker_job *jb = (worker_job *) arg;
     jobs *j = jb->j;
-    int i;
-    for (i = jb->id; i < j->total; i += j->parallel) {
-        if (j->failed && j->fail_stop) {
+    // Each worker handles a fixed stride of the job array, allowing the job
+    // list to be executed without a shared work counter.
+    for (int i = jb->id; i < j->total; i += j->parallel) {
+        // Check the shared failure flag under the lock before starting a job.
+        pthread_mutex_lock(&j->lock);
+        bool stop = j->failed && j->fail_stop;
+        pthread_mutex_unlock(&j->lock);
+        if (stop) {
             return NULL;
         }
         if (j->jobs[i].call((void *) j->jobs[i].ctx, (void *) j->jobs[i].args) > 0) {
+            // Record failure atomically and snapshot fail_stop before unlocking.
+            pthread_mutex_lock(&j->lock);
             j->failed = true;
-            if (j->fail_stop) {
+            bool fail_stop = j->fail_stop;
+            pthread_mutex_unlock(&j->lock);
+            if (fail_stop) {
                 return NULL;
             }
         }
+        // Update the completion counter under the same lock.
+        pthread_mutex_lock(&j->lock);
         j->finished++;
+        pthread_mutex_unlock(&j->lock);
     }
     return NULL;
 }
 
 visible void jobs_unref(jobs *j) {
+    // Accept NULL so cleanup paths can unconditionally release a manager.
+    if (!j) {
+        return;
+    }
     free(j->jobs);
     pthread_cond_destroy(&j->cond);
+    pthread_mutex_destroy(&j->lock);
     free(j);
 }
 
 visible void jobs_add(jobs *j, callback call, void *ctx, void *args, ...) {
+    if (!j) {
+        return;
+    }
     if (j->total >= j->max) {
-        j->max += 32;
-        j->jobs = (job *) realloc(j->jobs, sizeof(job) * j->max);
+        // Grow into a temporary pointer so allocation failure keeps the
+        // existing job array valid and marks the manager as failed.
+        int new_max = j->max + 32;
+        job *new_jobs = (job *) realloc(j->jobs, sizeof(job) * (size_t) new_max);
+        if (!new_jobs) {
+            j->failed = true;
+            return;
+        }
+        j->jobs = new_jobs;
+        j->max = new_max;
     }
     job new_job;
     new_job.call = call;
@@ -57,24 +85,40 @@ visible void jobs_add(jobs *j, callback call, void *ctx, void *args, ...) {
 }
 
 visible void jobs_run(jobs *j) {
-    pthread_t *threads = (pthread_t *) calloc(j->parallel, sizeof(pthread_t));
-    if (!threads) {
+    if (!j || j->parallel <= 0) {
         return;
     }
-    worker_job *jb[j->parallel];
-    int i;
-    for (i = 0; i < j->parallel; ++i) {
-        jb[i] = (worker_job *) calloc(1, sizeof(worker_job));
-        jb[i]->j = j;
-        jb[i]->id = i;
-        pthread_create(&threads[i], NULL, worker_thread, (void *) jb[i]);
+    // Allocate all per-worker state in one block each, including a flag array
+    // so only successfully created threads are joined.
+    pthread_t *threads = (pthread_t *) calloc((size_t) j->parallel, sizeof(pthread_t));
+    bool *started = (bool *) calloc((size_t) j->parallel, sizeof(bool));
+    worker_job *jb = (worker_job *) calloc((size_t) j->parallel, sizeof(worker_job));
+    if (!threads || !started || !jb) {
+        free(threads);
+        free(started);
+        free(jb);
+        j->failed = true;
+        return;
     }
-    for (i = 0; i < j->parallel; ++i) {
-        pthread_join(threads[i], NULL);
+    for (int i = 0; i < j->parallel; ++i) {
+        jb[i].j = j;
+        jb[i].id = i;
+        if (pthread_create(&threads[i], NULL, worker_thread, (void *) &jb[i]) == 0) {
+            started[i] = true;
+        } else {
+            // A missing worker is a failure, but continue joining the others.
+            pthread_mutex_lock(&j->lock);
+            j->failed = true;
+            pthread_mutex_unlock(&j->lock);
+        }
     }
-    for (i = 0; i < j->parallel; ++i) {
-        free(jb[i]);
+    for (int i = 0; i < j->parallel; ++i) {
+        if (started[i]) {
+            pthread_join(threads[i], NULL);
+        }
     }
+    free(jb);
+    free(started);
     free(threads);
 }
 
@@ -90,7 +134,13 @@ visible jobs *jobs_new() {
     j->parallel = get_nprocs_conf();
     j->failed = false;
     j->fail_stop = true;
-    j->jobs = (job *) calloc(j->max, sizeof(job));
+    j->jobs = (job *) calloc((size_t) j->max, sizeof(job));
+    // Initialize synchronization primitives only after all allocations succeed.
+    if (!j->jobs) {
+        free(j);
+        return NULL;
+    }
     pthread_cond_init(&j->cond, NULL);
+    pthread_mutex_init(&j->lock, NULL);
     return j;
 }

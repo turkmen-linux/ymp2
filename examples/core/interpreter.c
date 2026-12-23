@@ -1,6 +1,7 @@
 #include <core/interpreter.h>
 #include <core/ymp.h>
 
+// Run an inline ympsh script demonstrating print, variables, and if/eq.
 int main(int argc, char **argv) {
     (void) argc;
     (void) argv;

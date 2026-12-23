@@ -14,6 +14,8 @@
 
 static VariableManager *vars;
 
+// Build a sandbox from CLI variables, fork, enter the sandbox in the child,
+// and execute the requested command. Returns the child's wait status.
 static int sandbox_fn(char **args) {
     if (!args[0]) {
         print(_("No command to run in the sandbox.\n"));
@@ -28,6 +30,7 @@ static int sandbox_fn(char **args) {
     if (hostname && strlen(hostname)) {
         sandbox_configure_hostname(handle, hostname);
     }
+    // --bind takes space-separated "src:target" mount specifications.
     char *bind = variable_get_value(vars, "bind");
     if (bind && strlen(bind)) {
         char **mounts = split(bind, " ");
@@ -92,7 +95,8 @@ static int sandbox_fn(char **args) {
     pid_t pid = fork();
     int status = 0;
     if (pid == 0) {
-        // Keep the host environment only when --envs is explicitly requested.
+        // Child: enter namespaces/chroot, then replace the process with the
+        // requested command. Keep the host environment only with --envs.
         if (!share_env) {
             clear_env();
             setenv("PATH", "/sbin:/bin:/usr/sbin:/usr/bin", 1);
@@ -101,14 +105,17 @@ static int sandbox_fn(char **args) {
 
         execvp(args[0], args);
         perror("execvp");
-        exit(1);
+        // Use _exit so the failed child does not flush inherited stdio buffers.
+        _exit(1);
     } else {
+        // Parent: wait for the sandboxed command to finish.
         waitpid(pid, &status, 0);
     }
     sandbox_unref(handle);
     return status;
 }
 
+// Register the "sandbox" operation and its CLI options.
 visible void plugin_init(Ymp *ymp) {
     vars = ymp->variables;
     Operation op;

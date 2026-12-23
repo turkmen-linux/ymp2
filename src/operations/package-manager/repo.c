@@ -195,8 +195,11 @@ typedef struct {
 static int repo_index_op(char *file, PkgIndex *i) {
     int status = 0;
     Archive *a = archive_new();
-    if (!archive_load(a, file)) {
-        archive_unref(a);
+    // Handle archive allocation failure the same as a load failure.
+    if (!a || !archive_load(a, file)) {
+        if (a) {
+            archive_unref(a);
+        }
         return 1;
     }
     char *metadata = archive_readfile(a, "metadata.yaml");
@@ -242,12 +245,22 @@ static void move_packages(const char *path) {
             continue;
         }
         // build target filename
-        char c = pkg->name[0];
+        char c = pkg->name ? pkg->name[0] : '\0';
         char *arch = NULL;
         if (pkg->is_source) {
             arch = strdup("source");
         } else {
             arch = yaml_get_value(pkg->metadata, "arch");
+        }
+        // Name and architecture are embedded in a destination path, so reject
+        // values containing path separators or special directory entries.
+        if (c == '\0' || c == '/' || (arch &&
+            (strchr(arch, '/') != NULL || iseq(arch, ".") || iseq(arch, "..")))) {
+            error_add(_("Invalid package name or architecture in repository index.\n"));
+            free(arch);
+            package_unref(pkg);
+            free(files[i]);
+            continue;
         }
         char *target = build_string("%s/%c/%s/%s_%s_%d_%s.ymp", path, c, pkg->name, pkg->name, pkg->version, pkg->release, arch ? arch : "unknown");
         // create target directory and move file
@@ -487,6 +500,66 @@ static int repo_list() {
     return 0;
 }
 
+// Validate a repository-relative package URI; leading slashes are ignored but
+// empty paths and any ".." component are rejected.
+static bool repo_rel_path_is_safe(const char *rel) {
+    if (!rel) {
+        return false;
+    }
+    while (*rel == '/') {
+        rel++;
+    }
+    if (*rel == '\0') {
+        return false;
+    }
+    const char *p = rel;
+    while (*p) {
+        while (*p == '/') {
+            p++;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        if (p - start == 2 && start[0] == '.' && start[1] == '.') {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Verify a downloaded package against the strongest hash present in its
+// metadata. Packages without a recorded hash are accepted for compatibility.
+static bool repo_verify_package_file(Package *pkg, const char *path) {
+    char *hash = yaml_get_value(pkg->metadata, "sha256sum");
+    if (!hash || hash[0] == '\0') {
+        free(hash);
+        hash = yaml_get_value(pkg->metadata, "sha256");
+    }
+    if (hash && hash[0] != '\0') {
+        char *actual = calculate_sha256(path);
+        bool ok = actual && iseq(actual, hash);
+        free(actual);
+        free(hash);
+        return ok;
+    }
+    free(hash);
+    hash = yaml_get_value(pkg->metadata, "md5sum");
+    if (!hash || hash[0] == '\0') {
+        free(hash);
+        hash = yaml_get_value(pkg->metadata, "md5");
+    }
+    if (hash && hash[0] != '\0') {
+        char *actual = calculate_md5(path);
+        bool ok = actual && iseq(actual, hash);
+        free(actual);
+        free(hash);
+        return ok;
+    }
+    free(hash);
+    return true;
+}
+
 static int repo_mirror(const char *uri) {
     if (!uri || strlen(uri) == 0) {
         error_add(_("Mirror URI is not defined.\n"));
@@ -515,6 +588,24 @@ static int repo_mirror(const char *uri) {
     sig_path = build_string("%s/ymp-index.yaml.gpg", target);
     if (!fetch_optional(sig_url, sig_path)) {
         unlink(sig_path);
+    }
+    // If a keyring is configured for this repository, require the downloaded
+    // index to have a valid detached signature.
+    if (!get_bool("ignore-gpg")) {
+        const char *repo_name = get_value("name");
+        if (!repo_name || repo_name[0] == '\0') {
+            repo_name = "main";
+        }
+        char *keyring = build_string("%s/%s/gpg/%s.gpg", get_value("DESTDIR"), STORAGE, repo_name);
+        if (keyring && isfile(keyring)) {
+            if (!isfile(sig_path) || !verify_file(index_path, keyring)) {
+                error_add(_("GPG verification failed for mirrored repository.\n"));
+                free(keyring);
+                status = 1;
+                goto mirror_free;
+            }
+        }
+        free(keyring);
     }
     data = readfile(index_path);
     if (!data) {
@@ -545,7 +636,12 @@ static int repo_mirror(const char *uri) {
             continue;
         }
         char *rel = yaml_get_value(pkg->metadata, "uri");
-        if (!rel || strlen(rel) == 0) {
+        // Reject URIs that would place downloaded files outside the mirror.
+        if (!rel || strlen(rel) == 0 || !repo_rel_path_is_safe(rel)) {
+            if (rel && strlen(rel) > 0) {
+                error_add(_("Invalid package URI in repository index.\n"));
+                status = 1;
+            }
             free(rel);
             continue;
         }
@@ -556,6 +652,13 @@ static int repo_mirror(const char *uri) {
             char *msg = build_string(_("Failed to mirror package: %s\n"), remote);
             error_add(msg);
             free(msg);
+            status = 1;
+        } else if (!repo_verify_package_file(pkg, local)) {
+            // Delete corrupt downloads so they are not served as valid mirror data.
+            char *msg = build_string(_("Package hash mismatch: %s\n"), rel);
+            error_add(msg);
+            free(msg);
+            unlink(local);
             status = 1;
         }
         free(remote);

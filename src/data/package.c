@@ -30,6 +30,9 @@ visible Package *package_new() {
 }
 
 visible void package_unref(Package *pkg) {
+    if (!pkg) {
+        return;
+    }
     if (pkg->archive) {
         archive_unref(pkg->archive);
     }
@@ -64,6 +67,13 @@ visible void package_unref(Package *pkg) {
         free(pkg->groups);
     }
     free(pkg);
+}
+
+// Package names and versions are used as single path components, so reject
+// empty values, separators, and dot-directory names.
+static bool package_component_is_safe(const char *value) {
+    return value && value[0] != '\0' && strchr(value, '/') == NULL &&
+           strcmp(value, ".") != 0 && strcmp(value, "..") != 0;
 }
 
 static void package_clear_loaded(Package *pkg) {
@@ -175,12 +185,26 @@ visible bool package_load_from_metadata(Package *pkg, const char *metadata, bool
     // Read the package information from the archive
     pkg->name = yaml_get_value(pkg->metadata, "name");
     pkg->version = yaml_get_value(pkg->metadata, "version");
+    // Validate metadata before it is used to build filesystem paths.
+    if (!package_component_is_safe(pkg->name)) {
+        error_add("Invalid package name\n");
+        return false;
+    }
+    if (pkg->version && pkg->version[0] != '\0' &&
+        !package_component_is_safe(pkg->version)) {
+        error_add("Invalid package version\n");
+        return false;
+    }
     pkg->release = 1;
     char *rel = yaml_get_value(pkg->metadata, "release");
     if (rel == NULL) {
         pkg->release = 0;
     } else if (strlen(rel) > 0) {
         pkg->release = atoi(rel);
+    }
+    // Clamp invalid negative release values parsed from metadata.
+    if (pkg->release < 0) {
+        pkg->release = 0;
     }
     free(rel);
     int dep_count = 0;
@@ -207,11 +231,23 @@ visible bool package_download(Package *p, const char *repo_uri) {
     }
     // Download file into cache
     char *destdir = get_value("DESTDIR");
-    char *pkgname = build_string("%s-%s-%d", p->name, p->version, p->release);
     const char *base = strrchr(uri, '/');
     base = base ? base + 1 : uri;
+    // The final URI component becomes a file name in the packages directory.
+    if (base[0] == '\0' || strcmp(base, ".") == 0 || strcmp(base, "..") == 0) {
+        error_add("Invalid package download file name\n");
+        free(uri);
+        return false;
+    }
+    // Allocate the path before replacing the package's previous path.
+    char *new_path = build_string("%s/%s/packages/%s", destdir, STORAGE, base);
+    if (!new_path) {
+        error_add("Failed to allocate package path\n");
+        free(uri);
+        return false;
+    }
     free((char *) p->path);
-    p->path = build_string("%s/%s/packages/%s", destdir, STORAGE, base);
+    p->path = new_path;
     // Fetch package
     bool status = fetch(uri, p->path);
     if (!status) {
@@ -259,7 +295,6 @@ visible bool package_download(Package *p, const char *repo_uri) {
         }
     }
     // Cleanup
-    free(pkgname);
     free(uri);
     // Return status
     return status;
@@ -318,6 +353,13 @@ visible bool package_extract(Package *pkg) {
     if (pkg->archive == NULL) {
         warning(_("Invalid package archive.\n"));
         return false;  // Return false if the archive is invalid
+    }
+    // Recheck name and version before creating extraction directories.
+    if (!package_component_is_safe(pkg->name) ||
+        (pkg->version && pkg->version[0] != '\0' &&
+         !package_component_is_safe(pkg->version))) {
+        error_add("Invalid package name or version\n");
+        return false;
     }
     info(_("Extracting package: %s\n"), pkg->name);
 
@@ -520,17 +562,29 @@ visible bool package_extract(Package *pkg) {
     free(files);  // Free the list of files
 
 // Rename and move the metadata, files, and links to their respective directories
-#define rename_free(A, B) \
-    {                     \
-        char *a = A;      \
-        char *b = B;      \
-        move_file(a, b);  \
-        free(a);          \
-        free(b);          \
+    // Track all three moves so a partial install is reported as a failure.
+    bool moved_ok = true;
+#define rename_free(A, B)             \
+    {                                 \
+        char *a = A;                  \
+        char *b = B;                  \
+        if (!move_file(a, b)) {       \
+            moved_ok = false;         \
+        }                             \
+        free(a);                      \
+        free(b);                      \
     }
     rename_free(build_string("%s/metadata.yaml", tmpdir), build_string("%s/../metadata/%s.yaml", rootfs, pkg->name));
     rename_free(build_string("%s/files", tmpdir), build_string("%s/../files/%s", rootfs, pkg->name));
     rename_free(build_string("%s/links", tmpdir), build_string("%s/../links/%s", rootfs, pkg->name));
+    if (!moved_ok) {
+        free(tmpdir);
+        free(rootfs);
+        free(metadata_dir);
+        free(files_dir);
+        free(links_dir);
+        return false;
+    }
 
     // Cleanup
     free(tmpdir);
@@ -543,6 +597,12 @@ visible bool package_extract(Package *pkg) {
 }
 
 visible bool package_load_from_installed(Package *pkg, const char *name) {
+    // Validate the installed package name before building metadata paths, and
+    // drop any data left over from a previous load into this object.
+    if (!pkg || !name || !package_component_is_safe(name)) {
+        return false;
+    }
+    package_clear_loaded(pkg);
     // build strings
     char *destdir = variable_get_value(global->variables, "DESTDIR");
     char *meta = build_string("%s/%s/metadata/%s.yaml", destdir, STORAGE, name);
@@ -579,9 +639,17 @@ visible bool package_load_from_installed(Package *pkg, const char *name) {
         pkg->metadata = tmp_meta;
     } else {
         error_add("Metadata is invalid\n");  // Handle invalid metadata
+        // Release the invalid metadata and manifest before taking the error path.
+        free((char *) pkg->metadata);
+        pkg->metadata = NULL;
+        free(manifest);
+        is_package = false;
+        goto free_package_load_from_installed;
     }
-    // load virtual installed package
-    package_load_from_metadata(pkg, pkg->metadata, pkg->is_source);
+    // load virtual installed package; propagate metadata validation failures.
+    if (!package_load_from_metadata(pkg, pkg->metadata, pkg->is_source)) {
+        is_package = false;
+    }
     free(manifest);
 free_package_load_from_installed:
     free(meta);

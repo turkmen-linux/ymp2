@@ -5,12 +5,15 @@
 #include <core/operations.h>
 #include <core/ymp.h>
 
+// Minimal example operation callback.
 static int hello_fn(void **args) {
     (void) args;
     print(_("Hello World\n"));
     return 0;
 }
 
+// Register the demo operation only when the "hello" environment variable is
+// set, keeping it out of normal command listings.
 visible void plugin_init(Ymp *ymp) {
     // too simple plugin
     if (getenv("hello")) {

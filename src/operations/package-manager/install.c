@@ -1,4 +1,5 @@
 #include <config.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,10 +43,17 @@ static int download_cb(Package *p, int num) {
     return 0;
 }
 
+// Serialize extraction and quarantine updates because they write shared
+// metadata/files trees, even when downloads run in parallel.
+static pthread_mutex_t install_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static int install_cb(Package *p, int num) {
     debug("install %d", num);
     print(_("Installing: %s\n"), p->name);
+    pthread_mutex_lock(&install_lock);
     if (!package_extract(p)) {
+        // Always release the lock before returning on failure.
+        pthread_mutex_unlock(&install_lock);
         print(_("Installation failed for: %s\n"), p->name);
         char *msg = build_string(_("Installation failed for: %s\n"), p->name);
         error_add(msg);
@@ -53,12 +61,15 @@ static int install_cb(Package *p, int num) {
         return 1;
     }
     if (get_bool("sync-single")) {
-        if (!quarantine_validate()) {
+        bool valid = quarantine_validate();
+        pthread_mutex_unlock(&install_lock);
+        if (!valid) {
             error_add(_("Quarantine validation failed.\n"));
             return 1;
         }
         return 0;
     }
+    pthread_mutex_unlock(&install_lock);
     return 0;
 }
 
@@ -129,6 +140,11 @@ static bool install_schedule(char *name, jobs *download_jobs, jobs *install_jobs
 static int install_main(char **args) {
     int status = 0;
     scheduled = array_new();
+    // The schedule must exist before any package is added to it.
+    if (!scheduled) {
+        error_add(_("Failed to allocate installation schedule.\n"));
+        return 1;
+    }
 
     // Begin resolver and init job manager
     Repository **repos = resolve_begin();
@@ -149,6 +165,16 @@ static int install_main(char **args) {
     }
     jobs *download_jobs = jobs_new();
     jobs *install_jobs = jobs_new();
+    // Clean up the resolver and partially created job managers on failure.
+    if (!download_jobs || !install_jobs) {
+        array_unref(scheduled);
+        scheduled = NULL;
+        resolve_end(repos);
+        jobs_unref(download_jobs);
+        jobs_unref(install_jobs);
+        error_add(_("Failed to allocate installation jobs.\n"));
+        return 1;
+    }
     // single thread install if sync single or source package installation
     if (get_bool("sync-single") || !get_bool("no-emerge")) {
         install_jobs->parallel = 1;

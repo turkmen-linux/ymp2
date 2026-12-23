@@ -7,12 +7,15 @@
 #include <core/ymp.h>
 #include <utils/array.h>
 
+// qsort comparator for arrays of owned C strings.
 static int array_compare_strings(const void *a, const void *b) {
     const char *sa = *(const char *const *) a;
     const char *sb = *(const char *const *) b;
     return strcmp(sa, sb);
 }
 
+// Ensure capacity for at least `needed` entries, growing in 1024-slot steps
+// and zeroing newly allocated slots. Caller must hold arr->lock.
 static inline bool array_reserve(array *arr, size_t needed) {
     if (needed <= arr->capacity) {
         return true;
@@ -33,6 +36,7 @@ static inline bool array_reserve(array *arr, size_t needed) {
     return true;
 }
 
+// Allocate an empty thread-safe string array with initial capacity 1024.
 visible array *array_new() {
     array *arr = (array *) calloc(1, sizeof(array));
     if (!arr) {
@@ -52,6 +56,7 @@ visible array *array_new() {
     return arr;
 }
 
+// Append a copy of value to the array; ownership stays with the array.
 visible void array_add(array *arr, const char *value) {
     if (!arr || !value) {
         return;
@@ -71,6 +76,7 @@ visible void array_add(array *arr, const char *value) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Replace the entire contents with copies of new_data (NULL clears the array).
 visible void array_set(array *arr, char **new_data) {
     if (!arr) {
         return;
@@ -97,6 +103,7 @@ visible void array_set(array *arr, char **new_data) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Concatenate all elements into a single newly allocated string.
 visible char *array_get_string(array *arr) {
     if (!arr) {
         warning(_("Invalid array detected.\n"));
@@ -132,6 +139,7 @@ visible void array_adds(array *arr, char **value) {
     }
 }
 
+// Remove every occurrence of item, compacting the remaining entries in place.
 visible void array_remove(array *arr, const char *item) {
     if (!arr || !item) {
         return;
@@ -156,6 +164,7 @@ visible void array_remove(array *arr, const char *item) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Test membership by string equality.
 visible bool array_has(array *arr, const char *name) {
     if (!arr || !name) {
         return false;
@@ -171,6 +180,7 @@ visible bool array_has(array *arr, const char *name) {
     return false;
 }
 
+// Remove duplicates in place while preserving first-seen order.
 visible void array_uniq(array *arr) {
     if (!arr) {
         return;
@@ -205,6 +215,7 @@ visible void array_uniq(array *arr) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Remove the element at index and shift subsequent entries left.
 visible void array_pop(array *arr, size_t index) {
     if (!arr) {
         return;
@@ -224,6 +235,7 @@ visible void array_pop(array *arr, size_t index) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Insert a copy of value at index, clamping indexes past the end to append.
 visible void array_insert(array *arr, const char *value, size_t index) {
     if (!arr || !value) {
         return;
@@ -249,6 +261,7 @@ visible void array_insert(array *arr, const char *value, size_t index) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Sort elements lexicographically.
 visible void array_sort(array *arr) {
     if (!arr) {
         return;
@@ -260,6 +273,9 @@ visible void array_sort(array *arr) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Return a newly allocated NULL-terminated snapshot of the current elements
+// (each string is duplicated; caller must free both entries and the array).
+// Also reports the element count via len when provided.
 visible char **array_get(array *arr, size_t *len) {
     if (!arr) {
         if (len) {
@@ -309,6 +325,7 @@ visible char **array_get(array *arr, size_t *len) {
     return ret;
 }
 
+// Reverse the order of elements in place.
 visible void array_reverse(array *arr) {
     if (!arr) {
         return;
@@ -326,6 +343,7 @@ visible void array_reverse(array *arr) {
     pthread_mutex_unlock(&arr->lock);
 }
 
+// Free the array and all strings it owns.
 visible void array_unref(array *arr) {
     if (arr == NULL) {
         return;
@@ -340,6 +358,7 @@ visible void array_unref(array *arr) {
     free(arr);
 }
 
+// Remove all elements while keeping the allocated storage and capacity.
 visible void array_clear(array *arr) {
     if (arr == NULL) {
         return;

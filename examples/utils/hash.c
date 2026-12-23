@@ -3,6 +3,7 @@
 
 #include <utils/hash.h>
 
+// Print SHA1, MD5, SHA256, and SHA512 digests for /etc/os-release.
 int main() {
     char *path = "/etc/os-release";
 

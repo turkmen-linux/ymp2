@@ -15,6 +15,7 @@
 #include <utils/process.h>
 #include <utils/string.h>
 
+// Job callback: run pkgconf for one package name and check whether it resolves.
 static int pkgconf_callback(void *args) {
     char *name = (char *) args;
     pid_t pid = fork();
@@ -22,16 +23,18 @@ static int pkgconf_callback(void *args) {
         const FILE *fp = freopen("/dev/null", "w", stdout);
         if (fp == NULL) {
             perror("freopen");
-            exit(1);
+            // Use _exit in the forked child to avoid flushing parent buffers.
+            _exit(1);
         }
         char *cmd[] = { which("pkgconf"), name, "--libs", "--cflags", NULL };
-        exit(run_args(cmd));
+        _exit(run_args(cmd));
     }
     int status;
     waitpid(pid, &status, 0);
     return status;
 }
 
+// Check all .pc files in standard pkg-config directories in parallel.
 static int pkgconf_check() {
     char *dirs[] = {
         "/usr/lib/pkgconfig",
@@ -43,6 +46,7 @@ static int pkgconf_check() {
         char **files = listdir(dirs[i]);
         jobs *job = jobs_new();
         for (size_t j = 0; files[j]; j++) {
+            // Skip hidden files and strip the ".pc" suffix for pkgconf.
             if (files[j][0] == '.') {
                 continue;
             }
@@ -61,13 +65,16 @@ static int pkgconf_check() {
     return 0;
 }
 
+// Global sorted list of installed library basenames for binary-search checks.
 static array *installed_libs;
 static pthread_mutex_t revdep_lock = PTHREAD_MUTEX_INITIALIZER;
 
+// qsort/bsearch comparator for library name strings.
 static int lib_compare(const void *a, const void *b) {
     return strcmp(*(const char *const *) a, *(const char *const *) b);
 }
 
+// Recursively add all file basenames under dir to installed_libs.
 static void libs_add_dir(const char *dir) {
     debug("collect libraries: %s\n", dir);
     char **files = find(dir);
@@ -79,6 +86,8 @@ static void libs_add_dir(const char *dir) {
     free(files);
 }
 
+// Scan standard library directories, deduplicate, and sort installed_libs.
+// Symlinked top-level directories are skipped to avoid scanning aliases.
 static void libs_build(void) {
     char *dirs[] = {
         "/lib",
@@ -100,6 +109,8 @@ static void libs_build(void) {
     array_sort(installed_libs);
 }
 
+// Binary-search installed_libs; returns true defensively if the list was not
+// built so callers do not report false missing-library errors.
 static bool lib_installed(const char *lib) {
     if (installed_libs == NULL) {
         return true;
@@ -183,6 +194,7 @@ static char *resolve_library_path(const char *name) {
     return strdup(name);
 }
 
+// Resolve all DT_NEEDED entries of an ELF file to library paths.
 static char **detect_file_dependencies(const char *path) {
     array *deps = array_new();
     char **needed = collect_needed_libs(path);
@@ -200,6 +212,7 @@ static char **detect_file_dependencies(const char *path) {
     return ret ? ret : calloc(1, sizeof(char *));
 }
 
+// Operation callback: print resolved library dependencies for each file arg.
 static int detect_file_dep_main(char **args) {
     for (size_t i = 0; args && args[i]; i++) {
         char **deps = detect_file_dependencies(args[i]);
@@ -234,6 +247,11 @@ static int detect_dep_main(char **args) {
             for (size_t j = 0; lines && lines[j]; j++) {
                 if (strlen(lines[j]) > 41) {
                     char *rel = lines[j] + 41;
+                    // Ignore manifest paths that could escape the installed root.
+                    if (rel[0] == '/' || strstr(rel, "../") != NULL ||
+                        strcmp(rel, "..") == 0) {
+                        continue;
+                    }
                     char *full = build_string("%s/%s", get_value("DESTDIR"), rel);
                     if (full && is_elf(full)) {
                         char **fdeps = detect_file_dependencies(full);
@@ -264,6 +282,8 @@ static int detect_dep_main(char **args) {
     return status;
 }
 
+// Job callback: inspect one ELF file's DT_NEEDED entries and warn about any
+// library not present in the installed_libs index. Warnings are serialized.
 static int readelf_callback(void *args) {
     char *file = (char *) args;
     const char *cmd[] = { "readelf", "-d", file, NULL };
@@ -313,6 +333,7 @@ static int readelf_callback(void *args) {
     return 0;
 }
 
+// Parallel broken-library check over ELF binaries in standard bin/lib dirs.
 static int readelf_check() {
     libs_build();
     char *dirs[] = {
@@ -349,6 +370,8 @@ static int readelf_check() {
     return 0;
 }
 
+// Dispatch between pkg-config, file-dependency, package-dependency, and ELF
+// library checks.
 static int revdep_main(void **args) {
     char **argv = (char **) args;
     if (get_bool("pkgconfig")) {
@@ -363,6 +386,7 @@ static int revdep_main(void **args) {
     return 0;
 }
 
+// Register the "revdep-rebuild" operation and its CLI options.
 void revdep_init(OperationManager *manager) {
     Operation op;
     op.name = "revdep-rebuild";

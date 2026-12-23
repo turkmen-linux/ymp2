@@ -17,15 +17,21 @@ static bool saved_yesno;
 extern void center_window(int w, int h);
 extern void draw_text(const char *text, int y_start, bool center);
 
-#define count_line(A)                   \
-    do {                                \
-        for (size_t i = 0; A[i]; i++) { \
-            if (A[i] == '\n') {         \
-                h++;                    \
-            }                           \
-        }                               \
+// Count newlines safely even when the text pointer is NULL.
+#define count_line(A)                     \
+    do {                                  \
+        const char *_cl = (A);             \
+        if (_cl) {                        \
+            for (size_t i = 0; _cl[i]; i++) { \
+                if (_cl[i] == '\n') {     \
+                    h++;                  \
+                }                         \
+            }                             \
+        }                                 \
     } while (0)
 
+// Redraw the yes/no dialog, sizing the window to the longest string and
+// highlighting whichever choice is currently selected.
 void gui_yesno_draw() {
     clear();
     refresh();
@@ -48,6 +54,10 @@ void gui_yesno_draw() {
         h = screen_h - 4;
 
     center_window(w, h);
+    // Skip drawing if the dialog window could not be created.
+    if (!win) {
+        return;
+    }
 
     wbkgd(win, COLOR_PAIR(2));
     box(win, 0, 0);
@@ -62,6 +72,7 @@ void gui_yesno_draw() {
         draw_text(saved_msg, hh - 8, true);
     }
 
+    // Use reverse video for the active Yes/No choice.
     mvwprintw(win, h - 4, 2, _("Select: "));
     if (saved_yesno) {
         wattron(win, A_REVERSE);
@@ -83,6 +94,9 @@ void gui_yesno_draw() {
     wrefresh(win);
 }
 
+// Show a modal yes/no prompt and return the user's choice. Supports arrow
+// keys/h/l to move the selection, Enter to confirm, y/n shortcuts, and q/Esc
+// to keep the default. Falls back to `def` without a TTY.
 visible bool gui_yes_no(const char *title, const char *msg, bool def) {
     if (!gui_init()) {
         return def;
@@ -96,6 +110,7 @@ visible bool gui_yes_no(const char *title, const char *msg, bool def) {
     int sel = def ? 0 : 1;
     int ch;
 
+    // Initial selection follows the default answer.
     gui_yesno_draw();
 
     do {

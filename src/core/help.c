@@ -32,6 +32,9 @@ visible Help *help_new() {
 }
 
 visible void help_unref(Help *h) {
+    if (!h) {
+        return;
+    }
     for (size_t i = 0; i < h->cur; i++) {
         free(h->parameters[i]);
     }
@@ -42,15 +45,20 @@ visible void help_unref(Help *h) {
 // Function to add a string to the Help structure
 visible void help_add_string(Help *h, const char *string) {
     // Check if the current count has reached the maximum capacity
+    if (!h || !string) {
+        return;
+    }
     if (h->cur >= h->max) {
         // Increase the maximum capacity by 32
-        h->max += 32;
-        // Reallocate memory for the parameters array
-        h->parameters = realloc(h->parameters, h->max * sizeof(char *));
-        if (h->parameters == NULL) {
+        size_t new_max = h->max + 32;
+        // Reallocate into a temporary so a failure keeps the old buffer intact.
+        char **params = realloc(h->parameters, new_max * sizeof(char *));
+        if (params == NULL) {
             print(_("Memory reallocation failed for parameters array.\n"));
             return;
         }
+        h->parameters = params;
+        h->max = new_max;
     }
 
     // Duplicate the string and store it in the parameters array

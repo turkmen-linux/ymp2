@@ -11,11 +11,13 @@
 
 static VariableManager *vars;
 
+// Apply the --target directory (defaulting to the current directory).
 static void set_target(Archive *arr) {
     const char *target = variable_get_value(vars, "target");
     archive_set_target(arr, (target && target[0] != '\0') ? target : "./");
 }
 
+// Check whether an archive member with the given exact name exists.
 static bool name_in_list(char **list, size_t count, const char *name) {
     for (size_t i = 0; i < count; i++) {
         if (list[i] && strcmp(list[i], name) == 0) {
@@ -25,6 +27,8 @@ static bool name_in_list(char **list, size_t count, const char *name) {
     return false;
 }
 
+// Either list members (--list), extract selected members by name, or extract
+// each archive argument in full.
 static int extract_main(char **args) {
     if (!args || !args[0]) {
         return 1;
@@ -76,6 +80,7 @@ static int extract_main(char **args) {
         set_target(first);
     }
 
+    // Selective extraction: each remaining argument names a member.
     if (selective) {
         for (size_t i = 1; args[i]; i++) {
             archive_extract(first, args[i]);
@@ -84,6 +89,8 @@ static int extract_main(char **args) {
         return 0;
     }
 
+    // Full extraction of the first archive, then treat every following
+    // argument as another archive to extract into the same target.
     archive_extract_all(first);
     archive_unref(first);
     for (size_t i = 1; args[i]; i++) {
@@ -101,6 +108,7 @@ static int extract_main(char **args) {
     return 0;
 }
 
+// Register the "extract" operation and its CLI options.
 visible void plugin_init(Ymp *ymp) {
     vars = ymp->variables;
     Operation op;

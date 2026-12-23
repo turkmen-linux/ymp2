@@ -8,6 +8,8 @@
 #include <utils/file.h>
 #include <utils/string.h>
 
+// Remove downloaded packages, repository indexes, build artifacts, and reset
+// quarantine state for the configured DESTDIR.
 static int clean_main(char **args) {
     (void) args;
     char *destdir = get_value("DESTDIR");
@@ -33,6 +35,7 @@ static int clean_main(char **args) {
     return 0;
 }
 
+// Register the "clean" operation.
 void clean_init(OperationManager *manager) {
     Operation op;
     op.name = "clean";

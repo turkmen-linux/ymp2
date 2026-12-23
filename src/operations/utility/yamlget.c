@@ -9,6 +9,7 @@
 #include <utils/string.h>
 #include <utils/yaml.h>
 
+// Read a YAML file and print the area selected by the given path.
 static int yamlget_main(char **args) {
     if (!args || !args[0] || !args[1]) {
         error_add(_("File and path are required.\n"));
@@ -30,6 +31,7 @@ static int yamlget_main(char **args) {
     return 0;
 }
 
+// Register the "yamlget" operation.
 void yamlget_init(OperationManager *manager) {
     Operation op;
     memset(&op, 0, sizeof(op));
