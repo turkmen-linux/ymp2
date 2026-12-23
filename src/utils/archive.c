@@ -224,36 +224,53 @@ static bool archive_symlink_target_is_safe(const char *entry_path, const char *t
     return true;
 }
 
-// Check whether a path is inside a binary or library directory such as bin,
-// sbin, libexec, lib, lib32, lib64 or libx32 at any directory level.
+static bool archive_path_in_prefix_list(const char *path, char *list[]) {
+    const char *p = path;
+    while (*p == '/' || (p[0] == '.' && p[1] == '/')) {
+        p += (*p == '/') ? 1 : 2;
+    }
+    for (size_t i = 0; list[i] != NULL; i++) {
+        size_t len = strlen(list[i]);
+        if (strncmp(p, list[i], len) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Check whether a path is inside a standard binary/library directory or the
+// sysconf script directory.
 static bool archive_path_needs_exec_perm(const char *path) {
     if (!path) {
         return false;
     }
-    const char *p = path;
-    while (*p) {
-        while (*p == '/') {
-            p++;
-        }
-        const char *start = p;
-        while (*p && *p != '/') {
-            p++;
-        }
-        // Only directory components count, not the final file name.
-        if (*p == '/') {
-            size_t len = (size_t) (p - start);
-            if ((len == 3 && strncmp(start, "bin", 3) == 0) ||
-                (len == 4 && strncmp(start, "sbin", 4) == 0) ||
-                (len == 7 && strncmp(start, "libexec", 7) == 0) ||
-                (len == 3 && strncmp(start, "lib", 3) == 0) ||
-                (len == 5 && strncmp(start, "lib32", 5) == 0) ||
-                (len == 5 && strncmp(start, "lib64", 5) == 0) ||
-                (len == 6 && strncmp(start, "libx32", 6) == 0)) {
-                return true;
-            }
-        }
-    }
-    return false;
+    char *exec_prefixes[] = {
+        "bin/",
+        "sbin/",
+        "lib/",
+        "lib32/",
+        "lib64/",
+        "libx32/",
+        "usr/bin/",
+        "usr/sbin/",
+        "usr/lib/",
+        "usr/lib32/",
+        "usr/lib64/",
+        "usr/libx32/",
+        "usr/libexec/",
+        "usr/local/bin/",
+        "usr/local/sbin/",
+        "usr/local/lib/",
+        "usr/local/lib32/",
+        "usr/local/lib64/",
+        "usr/local/libx32/",
+        "usr/local/libexec/",
+        "usr/games/",
+        "usr/local/games/",
+        "etc/sysconf.d/",
+        NULL
+    };
+    return archive_path_in_prefix_list(path, exec_prefixes);
 }
 
 // Check each existing parent component of rel for symlinks so extraction does
