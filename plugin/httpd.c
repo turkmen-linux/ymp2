@@ -1,6 +1,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -26,21 +27,22 @@ typedef struct {
 
 #define BUFFER_SIZE 1024 * 1024
 
-static void serve_file(int client_fd, FILE *file, size_t fsize, size_t start, size_t end) {
+static void serve_file(int client_fd, FILE *file, size_t fsize, size_t start,
+                       size_t end, bool has_range) {
     char *buffer = calloc(1, BUFFER_SIZE);
     if (!buffer) {
         return;
     }
-    // Clamp the requested [start, end] range to the file size.
-    size_t to_send = start < fsize ? fsize - start : 0;
-    if (to_send > 0 && end >= start && end < fsize) {
+    // Without a Range header serve the complete file from byte zero.
+    size_t to_send = has_range ? (start < fsize ? fsize - start : 0) : fsize;
+    if (has_range && to_send > 0 && end >= start && end < fsize) {
         size_t range = end - start + 1;
         if (range < to_send) {
             to_send = range;
         }
     }
-    // Use 206 when the response covers only part of the file.
-    bool partial = start > 0 || (end > 0 && end + 1 < fsize);
+    // Use 206 only when a Range header asks for a partial file.
+    bool partial = has_range && (start > 0 || end + 1 < fsize);
     const char *status = partial ? "HTTP/1.1 206 Partial Content\n" : "HTTP/1.1 200 OK\n";
     if (swrite(client_fd, status) < 0 ||
         swrite(client_fd, "Content-Type: application/octet-stream\n") < 0 ||
@@ -267,8 +269,10 @@ static void *handle_client(void *arg) {
         return NULL;
     }
     int bytes_read = read(client_fd, buffer, sizeof(buffer) - 1);
-    if (bytes_read < 0) {
-        print(_("Failed to read from client"));
+    if (bytes_read <= 0) {
+        if (bytes_read < 0) {
+            print(_("Failed to read from client"));
+        }
         free(path);
         free(serve_path);
         close(client_fd);
@@ -279,6 +283,7 @@ static void *handle_client(void *arg) {
     Range r;
     r.start = 0;
     r.end = 0;
+    bool has_range = false;
     for (size_t i = 0; lines[i]; i++) {
         debug("fd: %d line: %ld data: %s\n", client_fd, i, lines[i]);
         // fetch get request url
@@ -300,6 +305,7 @@ static void *handle_client(void *arg) {
             char *range_str = lines[i] + 13;
             char *dash = strchr(range_str, '-');
             if (dash) {
+                has_range = true;
                 *dash = '\0';
                 r.start = (size_t) strtoul(range_str, NULL, 10);
                 if (dash[1]) {
@@ -344,7 +350,7 @@ static void *handle_client(void *arg) {
             print(_("Failed to open file: %s\n"), path);
         } else {
             size_t fsize = filesize(path);
-            serve_file(client_fd, file, fsize, r.start, r.end);
+            serve_file(client_fd, file, fsize, r.start, r.end, has_range);
             fclose(file);
         }
         goto free_handle_client;
@@ -373,6 +379,8 @@ free_handle_client:
 }
 
 static int httpd(char **args) {
+    // Broken client connections must not terminate the whole server.
+    signal(SIGPIPE, SIG_IGN);
     if (strlen(variable_get_value(y->variables, "source")) == 0) {
         variable_set_value(y->variables, "source", "/");
     }
@@ -388,6 +396,7 @@ static int httpd(char **args) {
         server_address = variable_get_value(y->variables, "address");
     }
     struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         print(_("Error opening socket\n"));

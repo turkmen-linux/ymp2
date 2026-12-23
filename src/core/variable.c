@@ -52,12 +52,17 @@ static void variable_set_value_fn(VariableManager *variables, const char *name, 
 
     // Search for existing variable
     for (size_t i = 0; i < variables->length; i++) {
-        if (!read_only && vars[i].read_only) {
-            continue;
-        }
         if (strcmp(name, vars[i].name) == 0) {
+            // A normal assignment must not shadow or duplicate a read-only
+            // variable; the original value stays in place.
+            if (!read_only && vars[i].read_only) {
+                return;
+            }
             free(vars[i].value);            // Free old value
             vars[i].value = strdup(value);  // Allocate new memory for the value
+            if (read_only) {
+                vars[i].read_only = true;
+            }
             return;
         }
     }

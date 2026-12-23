@@ -22,7 +22,7 @@ static int name_compare(const void *a, const void *b) {
 
 // Add a file or directory tree to the archive recursively. Directory entries
 // are sorted so archive output is deterministic.
-static bool compress_add_path(Archive *archive, const char *path) {
+static bool compress_add_path(Archive *archive, const char *path, bool ar_format) {
     struct stat st;
     if (!path || lstat(path, &st) != 0) {
         char *msg = build_string(_("File not found: %s\n"), path ? path : "");
@@ -30,9 +30,16 @@ static bool compress_add_path(Archive *archive, const char *path) {
         free(msg);
         return false;
     }
-    archive_add(archive, path);
     if (!S_ISDIR(st.st_mode)) {
+        // The ar format only stores regular file members.
+        if (ar_format && !S_ISREG(st.st_mode)) {
+            return true;
+        }
+        archive_add(archive, path);
         return true;
+    }
+    if (!ar_format) {
+        archive_add(archive, path);
     }
     char **entries = listdir(path);
     if (!entries) {
@@ -51,7 +58,7 @@ static bool compress_add_path(Archive *archive, const char *path) {
             continue;
         }
         char *child = build_string("%s/%s", path, entries[i]);
-        if (!compress_add_path(archive, child)) {
+        if (!compress_add_path(archive, child, ar_format)) {
             ok = false;
         }
         free(child);
@@ -115,9 +122,10 @@ static int compress_main(char **args) {
     // args[0] is the output archive; remaining arguments are input paths.
     archive_set_path(archive, args[0]);
     archive_set_type(archive, type, algorithm);
+    bool ar_format = iseq(type, "ar");
     bool status = true;
     for (size_t i = 1; args[i]; i++) {
-        if (!compress_add_path(archive, args[i])) {
+        if (!compress_add_path(archive, args[i], ar_format)) {
             status = false;
         }
     }

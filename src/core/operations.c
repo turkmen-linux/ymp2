@@ -110,6 +110,9 @@ int visible operation_main(OperationManager *manager, const char *name, void *ar
     if (!name) {
         return 0;
     }
+    if (!manager) {
+        return 1;
+    }
     size_t len = 0;
     if (args) {
         for (len = 0; ((char **) args)[len]; len++) {

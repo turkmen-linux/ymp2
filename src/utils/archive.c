@@ -101,6 +101,9 @@ visible void archive_set_target(Archive *data, const char *target) {
 
 visible bool archive_is_archive(Archive *data, const char *path) {
     debug("check is archive:  %s\n", path);
+    if (!data || !path) {
+        return false;
+    }
     if (data->archive) {
         archive_read_free(data->archive);
         data->archive = NULL;
@@ -112,10 +115,22 @@ visible bool archive_is_archive(Archive *data, const char *path) {
     archive_read_support_filter_all(data->archive);
     archive_read_support_format_all(data->archive);
     int result = archive_read_open_filename(data->archive, path, 10240);
+    bool valid = false;
+    if (result == ARCHIVE_OK) {
+        // libarchive opens arbitrary readable files successfully; probe the
+        // first header to distinguish real archives from plain files.
+        struct archive_entry *entry = NULL;
+        int header = archive_read_next_header(data->archive, &entry);
+        if (header == ARCHIVE_OK) {
+            valid = true;
+        } else if (header == ARCHIVE_EOF) {
+            valid = archive_format(data->archive) != 0;
+        }
+    }
     archive_read_close(data->archive);
     archive_read_free(data->archive);
     data->archive = NULL;
-    return result == ARCHIVE_OK;
+    return valid;
 }
 
 visible char **archive_list_files(Archive *data, size_t *len) {
@@ -556,10 +571,29 @@ visible void archive_write(const Archive *data, const char *outname, char **file
             filename++;
             continue;
         }
+        // Store entry names without absolute roots or unsafe relative
+        // prefixes so archives created from absolute paths stay extractable.
+        const char *entry_path = *filename;
+        while (*entry_path == '/') {
+            entry_path++;
+        }
+        while (entry_path[0] == '.' && entry_path[1] == '.' && entry_path[2] == '/') {
+            entry_path += 3;
+        }
+        while (entry_path[0] == '.' && entry_path[1] == '/') {
+            entry_path += 2;
+        }
+        while (*entry_path == '/') {
+            entry_path++;
+        }
+        if (*entry_path == '\0') {
+            entry_path = ".";
+        }
         entry = archive_entry_new();
-        archive_entry_set_pathname(entry, *filename);
+        archive_entry_set_pathname(entry, entry_path);
         archive_entry_set_mtime(entry, st.st_mtime, 0);
         archive_entry_set_perm(entry, st.st_mode & 07777);
+        bool entry_error = false;
         if (S_ISBLK(st.st_mode)) {
             archive_entry_set_filetype(entry, AE_IFBLK);
             archive_entry_set_size(entry, 0);
@@ -594,8 +628,9 @@ visible void archive_write(const Archive *data, const char *outname, char **file
             archive_entry_set_filetype(entry, AE_IFREG);
             archive_entry_set_size(entry, 0);
             error_add("Failed to create archive\n");
+            entry_error = true;
         }
-        if (has_error()) {
+        if (entry_error) {
             archive_entry_free(entry);
             archive_write_close(a);
             archive_write_free(a);

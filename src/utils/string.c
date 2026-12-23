@@ -66,10 +66,14 @@ readfile_err:
 }
 
 visible long count_tab(const char *data) {
-    int cnt = 0;
-    while (*data == ' ') {
-        cnt++;
-        data++;
+    if (!data) {
+        return 0;
+    }
+    long cnt = 0;
+    for (const char *p = data; *p; p++) {
+        if (*p == '\t') {
+            cnt++;
+        }
     }
     return cnt;
 }
@@ -137,40 +141,23 @@ visible char *str_add(const char *str1, const char *str2) {
 }
 
 visible char *trim(const char *content) {
-    if (!content)
+    if (!content) {
         return NULL;
-
-    size_t n = count_tab(content);
-    char *result = calloc(strlen(content) + 1, sizeof(char));
-    if (!result)
-        return NULL;
-
-    size_t res_idx = 0;
-    const char *line = content;
-
-    while (*line) {
-        const char *next_line = strchr(line, '\n');
-        size_t line_len = next_line ? (size_t) (next_line - line) : strlen(line);
-
-        // Only remove up to n leading spaces that actually exist on this line,
-        // so short or blank lines are not overwritten from beyond line_len.
-        size_t cut = 0;
-        while (cut < n && cut < line_len && line[cut] == ' ') {
-            cut++;
-        }
-        if (line_len > cut) {
-            memcpy(result + res_idx, line + cut, line_len - cut);
-            res_idx += line_len - cut;
-        }
-
-        if (next_line) {
-            result[res_idx++] = '\n';
-            line = next_line + 1;
-        } else {
-            break;
-        }
     }
-    result[res_idx] = '\0';
+    const char *start = content;
+    while (*start && isspace((unsigned char) *start)) {
+        start++;
+    }
+    size_t len = strlen(start);
+    while (len > 0 && isspace((unsigned char) start[len - 1])) {
+        len--;
+    }
+    char *result = calloc(len + 1, sizeof(char));
+    if (!result) {
+        return NULL;
+    }
+    memcpy(result, start, len);
+    result[len] = '\0';
     return result;
 }
 

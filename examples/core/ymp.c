@@ -6,10 +6,9 @@ int main(int argc, char **argv) {
     (void) argc;
     (void) argv;
     Ymp *ymp = ymp_init();  // Create ymp context
-    // error handling (segmentation fault)
+    // error handling (explicit exception)
     try {
-        int *ptr = NULL;
-        *ptr = 10;
+        throw(42);
     }
     catch {
         printf("Catch message %d\n", exception.code);

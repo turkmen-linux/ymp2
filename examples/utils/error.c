@@ -17,8 +17,8 @@ int main() {
 
     // Check if there are any errors
     if (has_error_fn(error_array)) {
-        // Report errors and exit with a status code
-        error_fn(error_array, 0);
+        // Report errors and exit with a failure status code
+        error_fn(error_array, 1);
     }
 
     // Clean up

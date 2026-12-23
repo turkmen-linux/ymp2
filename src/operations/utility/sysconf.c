@@ -77,6 +77,7 @@ static int sysconf_main(char **args) {
             }
         }
         char *trigger = build_string("/etc/sysconf.d/");
+        int fail_status = 0;
         for (size_t i = 0; hook_names && hook_names[i]; i++) {
             char *hook = build_string("%s%s", trigger, hook_names[i]);
             int rc;
@@ -91,16 +92,17 @@ static int sysconf_main(char **args) {
             }
             if (rc != 0) {
                 warning(_("Failed to run sysconf: %s\n"), hook_names[i]);
-                char *msg = build_string(_("Failed to run sysconf: %s\n"), hook_names[i]);
-                error_add(msg);
-                free(msg);
+                if (fail_status == 0) {
+                    fail_status = (rc > 0 && rc < 256) ? rc : 1;
+                }
             }
             free(hook);
         }
         free(trigger);
         free(chroot_cmd);
-        // Exit the forked child without running parent atexit handlers.
-        _exit(0);
+        // Flush child output before _exit and propagate the hook failure.
+        fflush(NULL);
+        _exit(fail_status);
     }
     // Parent: wait for the hook runner and release the copied name list.
     int status = 0;

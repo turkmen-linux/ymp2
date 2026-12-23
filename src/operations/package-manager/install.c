@@ -146,22 +146,24 @@ static int install_main(char **args) {
         return 1;
     }
 
-    // Begin resolver and init job manager
-    Repository **repos = resolve_begin();
-    if (repos == NULL) {
-        bool has_local = false;
-        for (size_t r = 0; args && args[r]; r++) {
-            if (isfile(args[r])) {
-                has_local = true;
-                break;
-            }
+    // Only load repositories when a package name, upgrade or empty request
+    // needs them. Installing local package files alone must work without a
+    // configured repository and without recording an empty-repository error.
+    bool has_local = false;
+    bool need_repos = (args == NULL || args[0] == NULL) || get_bool("upgrade");
+    for (size_t r = 0; args && args[r]; r++) {
+        if (isfile(args[r])) {
+            has_local = true;
+        } else {
+            need_repos = true;
         }
-        if (!has_local) {
-            error_add(_("No repositories configured and no local package specified.\n"));
-            array_unref(scheduled);
-            scheduled = NULL;
-            return 2;
-        }
+    }
+    Repository **repos = need_repos ? resolve_begin() : NULL;
+    if (repos == NULL && !has_local) {
+        error_add(_("No repositories configured and no local package specified.\n"));
+        array_unref(scheduled);
+        scheduled = NULL;
+        return 2;
     }
     jobs *download_jobs = jobs_new();
     jobs *install_jobs = jobs_new();

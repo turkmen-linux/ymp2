@@ -20,6 +20,44 @@ static bool yaml_line_is_comment(const char *line) {
     return *line == '#';
 }
 
+// Remove the common leading-space indentation of a YAML block. This is an
+// internal helper; the public trim() function trims surrounding whitespace.
+static char *yaml_dedent(const char *content) {
+    if (!content) {
+        return NULL;
+    }
+    size_t n = 0;
+    while (content[n] == ' ') {
+        n++;
+    }
+    char *result = calloc(strlen(content) + 1, sizeof(char));
+    if (!result) {
+        return NULL;
+    }
+    size_t res_idx = 0;
+    const char *line = content;
+    while (*line) {
+        const char *next_line = strchr(line, '\n');
+        size_t line_len = next_line ? (size_t) (next_line - line) : strlen(line);
+        size_t cut = 0;
+        while (cut < n && cut < line_len && line[cut] == ' ') {
+            cut++;
+        }
+        if (line_len > cut) {
+            memcpy(result + res_idx, line + cut, line_len - cut);
+            res_idx += line_len - cut;
+        }
+        if (next_line) {
+            result[res_idx++] = '\n';
+            line = next_line + 1;
+        } else {
+            break;
+        }
+    }
+    result[res_idx] = '\0';
+    return result;
+}
+
 visible bool yaml_has_area(const char *data, const char *path) {
     debug("%s\n", path);
     if (!data || !path) {
@@ -47,6 +85,7 @@ visible char *yaml_get_area(const char *data, const char *path) {
     }
     char line[MAX_LINE_LENGTH];
     bool in_area = false;
+    bool found = false;
     size_t area_data_size = strlen(data) + 1;
     char *area_data = calloc(area_data_size, sizeof(char));
     if (!area_data) {
@@ -71,6 +110,7 @@ visible char *yaml_get_area(const char *data, const char *path) {
             }
             if (strncmp(line, path, strlen(path)) == 0 && line[strlen(path)] == ':') {
                 in_area = true;
+                found = true;
                 continue;
             }
         }
@@ -96,8 +136,12 @@ visible char *yaml_get_area(const char *data, const char *path) {
     }
     fclose(stream);
 
-    // Trim the area_data
-    char *area = trim(area_data);
+    // Missing areas return NULL; existing areas are dedented.
+    if (!found) {
+        free(area_data);
+        return NULL;
+    }
+    char *area = yaml_dedent(area_data);
     free(area_data);
     return area;
 }
@@ -332,7 +376,7 @@ visible char **yaml_get_area_list(const char *fdata, const char *path, int *area
                 }
                 // trim() allocates a new string, so release the raw array value.
                 char *raw_area = array_get_string(area);
-                ret[*area_count] = trim(raw_area);
+                ret[*area_count] = yaml_dedent(raw_area);
                 free(raw_area);
                 (*area_count)++;
                 array_clear(area);
@@ -374,7 +418,7 @@ visible char **yaml_get_area_list(const char *fdata, const char *path, int *area
         }
         // trim() allocates a new string, so release the raw array value.
         char *raw_area = array_get_string(area);
-        ret[*area_count] = trim(raw_area);
+        ret[*area_count] = yaml_dedent(raw_area);
         free(raw_area);
         (*area_count)++;
     }
