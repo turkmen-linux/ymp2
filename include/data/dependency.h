@@ -35,6 +35,38 @@
 Package** resolve_dependency(char* name);
 
 /**
+ * @brief Checks whether a dependency expression is satisfied by an installed
+ *        package. Alternatives separated by '|' are checked left to right.
+ */
+bool dependency_is_installed(const char *dependency);
+
+/**
+ * @brief Checks whether any '|' alternative of a dependency expression exists
+ *        in the given repositories. Alternatives are checked left to right.
+ */
+bool dependency_in_repositories(Repository **repos, const char *dependency,
+                                bool is_source);
+
+/**
+ * @brief Returns true if the dependency expression contains the given
+ *        concrete package name as one of its alternatives.
+ */
+bool dependency_contains(const char *dependency, const char *name);
+
+/**
+ * @brief Selects a concrete package name for a dependency expression.
+ *
+ * Alternatives separated by '|' are evaluated left to right: first installed
+ * alternatives, then alternatives available in @p repos (of type
+ * @p is_source), and finally the first alternative as a fallback so callers
+ * can report the original expression when nothing satisfies it.
+ *
+ * @return Newly allocated selected package name, or NULL on invalid input.
+ */
+char *dependency_select_available(const char *dependency, Repository **repos,
+                                  bool is_source);
+
+/**
  * @brief Gets packages belonging to a group.
  *
  * Groups are specified with an '@' prefix. Built-in groups

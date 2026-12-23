@@ -101,7 +101,9 @@ static void info_collect_deps(const char *name, Repository **repos, array *seen,
     Package *pkg = info_find_package(name, repos, &owned);
     if (pkg) {
         for (size_t i = 0; pkg->dependencies && pkg->dependencies[i]; i++) {
-            info_collect_deps(pkg->dependencies[i], repos, seen, out);
+            char *selected = dependency_select_available(pkg->dependencies[i], repos, false);
+            info_collect_deps(selected ? selected : pkg->dependencies[i], repos, seen, out);
+            free(selected);
         }
         if (owned) {
             package_unref(pkg);
@@ -129,7 +131,7 @@ static void info_collect_revdeps(const char *target, array *seen, array *out) {
                 Package *pkg = package_new();
                 if (pkg && package_load_from_installed(pkg, name)) {
                     for (size_t j = 0; pkg->dependencies && pkg->dependencies[j]; j++) {
-                        if (iseq(pkg->dependencies[j], target)) {
+                        if (dependency_contains(pkg->dependencies[j], target)) {
                             array_add(seen, name);
                             array_add(out, name);
                             info_collect_revdeps(name, seen, out);

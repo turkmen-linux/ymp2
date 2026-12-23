@@ -76,6 +76,153 @@ visible char **get_group_packages(const char *name) {
 
 static bool package_is_upgrade(Package *candidate, Package *installed);
 
+// Return the next trimmed '|' alternative from a dependency expression.
+static char *dependency_next_alternative(const char **cursor) {
+    if (!cursor || !*cursor) {
+        return NULL;
+    }
+    const char *start = *cursor;
+    const char *bar = strchr(start, '|');
+    size_t len = bar ? (size_t) (bar - start) : strlen(start);
+    *cursor = bar ? bar + 1 : NULL;
+    char *raw = calloc(len + 1, sizeof(char));
+    if (!raw) {
+        return NULL;
+    }
+    memcpy(raw, start, len);
+    char *result = strip(raw);
+    free(raw);
+    return result;
+}
+
+visible bool dependency_is_installed(const char *dependency) {
+    if (!dependency) {
+        return false;
+    }
+    const char *cursor = dependency;
+    char *alt = NULL;
+    while ((alt = dependency_next_alternative(&cursor)) != NULL) {
+        bool installed = false;
+        if (alt[0] != '\0' && alt[0] != '@') {
+            Package dep = { 0 };
+            dep.name = alt;
+            installed = package_is_installed(&dep);
+        }
+        free(alt);
+        if (installed) {
+            return true;
+        }
+    }
+    return false;
+}
+
+visible bool dependency_in_repositories(Repository **repo_list,
+                                        const char *dependency,
+                                        bool is_source) {
+    if (!dependency) {
+        return false;
+    }
+    Repository **list = repo_list ? repo_list : repos;
+    if (!list) {
+        return false;
+    }
+    const char *cursor = dependency;
+    char *alt = NULL;
+    while ((alt = dependency_next_alternative(&cursor)) != NULL) {
+        bool found = false;
+        if (alt[0] != '\0' && alt[0] != '@') {
+            for (size_t i = 0; list[i]; i++) {
+                if (repository_get(list[i], alt, is_source)) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        free(alt);
+        if (found) {
+            return true;
+        }
+    }
+    return false;
+}
+
+visible bool dependency_contains(const char *dependency, const char *name) {
+    if (!dependency || !name) {
+        return false;
+    }
+    const char *cursor = dependency;
+    char *alt = NULL;
+    bool found = false;
+    while ((alt = dependency_next_alternative(&cursor)) != NULL) {
+        if (iseq(alt, name)) {
+            found = true;
+        }
+        free(alt);
+        if (found) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Select the concrete package name for a dependency expression. Installed
+// alternatives win left-to-right, then repository alternatives left-to-right,
+// finally the first alternative is returned so callers can report the
+// original dependency expression as unsatisfied.
+static char *dependency_select_name(const char *dependency,
+                                    Repository **repo_list, bool emerge) {
+    if (!dependency) {
+        return NULL;
+    }
+    // First pass: installed alternatives.
+    const char *cursor = dependency;
+    char *alt = NULL;
+    char *first = NULL;
+    while ((alt = dependency_next_alternative(&cursor)) != NULL) {
+        if (alt[0] == '\0') {
+            free(alt);
+            continue;
+        }
+        if (!first) {
+            first = strdup(alt);
+        }
+        if (alt[0] != '@') {
+            Package dep = { 0 };
+            dep.name = alt;
+            if (package_is_installed(&dep)) {
+                free(first);
+                return alt;
+            }
+        }
+        free(alt);
+    }
+    // Second pass: repository alternatives.
+    Repository **list = repo_list ? repo_list : repos;
+    if (list) {
+        cursor = dependency;
+        while ((alt = dependency_next_alternative(&cursor)) != NULL) {
+            if (alt[0] == '\0' || alt[0] == '@') {
+                free(alt);
+                continue;
+            }
+            for (size_t i = 0; list[i]; i++) {
+                if (repository_get(list[i], alt, emerge)) {
+                    free(first);
+                    return alt;
+                }
+            }
+            free(alt);
+        }
+    }
+    return first;
+}
+
+visible char *dependency_select_available(const char *dependency,
+                                          Repository **repo_list,
+                                          bool is_source) {
+    return dependency_select_name(dependency, repo_list, is_source);
+}
+
 // Recursive function to resolve dependencies for a given package name
 static void resolve_dependency_fn(char *name, bool emerge) {
     // If the package is already in the cache, return to avoid reprocessing
@@ -101,10 +248,34 @@ static void resolve_dependency_fn(char *name, bool emerge) {
         return;
     }
 
+    char *selected = dependency_select_name(name, repos, emerge);
+    if (!selected) {
+        if (!get_bool("ignore-satisfied")) {
+            resolve_failed = true;
+            char *msg = build_string(_("Package is not satisfied from repository: %s\n"), name);
+            error_add(msg);
+            free(msg);
+        }
+        return;
+    }
+    if (!iseq(selected, name)) {
+        if (array_has(cache, selected)) {
+            free(selected);
+            return;
+        }
+        array_add(cache, selected);
+    }
+    bool selected_installed = false;
+    {
+        Package dep = { 0 };
+        dep.name = selected;
+        selected_installed = package_is_installed(&dep);
+    }
+
     // Iterate through the repositories to find the best matching package
     Package *best = NULL;
     for (size_t i = 0; repos[i]; i++) {
-        Package *p = repository_get(repos[i], name, emerge);  // Get the package from the repository
+        Package *p = repository_get(repos[i], selected, emerge);  // Get the package from the repository
         if (!p) {
             continue;  // If the package is not found, continue to the next repository
         }
@@ -123,7 +294,7 @@ static void resolve_dependency_fn(char *name, bool emerge) {
         depth--;  // Decrease the depth after processing all dependencies
 
         // Log the resolved package and current depth
-        info(_("Resolved: %s (depth: %d)\n"), name, depth);
+        info(_("Resolved: %s (depth: %d)\n"), selected, depth);
 
         // Check list length reallocate if needed
         if (resolved_count + 1 >= resolved_total) {
@@ -133,6 +304,7 @@ static void resolve_dependency_fn(char *name, bool emerge) {
             if (!tmp) {
                 resolve_failed = true;
                 error_add("Memory allocation failed while resolving dependencies.\n");
+                free(selected);
                 return;
             }
             resolved = tmp;
@@ -141,12 +313,13 @@ static void resolve_dependency_fn(char *name, bool emerge) {
         // Add the resolved package to the list of resolved packages
         resolved[resolved_count] = best;
         resolved_count++;
-    } else if (!get_bool("ignore-satisfied")) {
+    } else if (!selected_installed && !get_bool("ignore-satisfied")) {
         resolve_failed = true;
         char *msg = build_string(_("Package is not satisfied from repository: %s\n"), name);
         error_add(msg);
         free(msg);
     }
+    free(selected);
 }
 
 // Recursive function to resolve dependencies for a given package name
@@ -208,7 +381,29 @@ static void resolve_reverse_dependency_fn(char *name) {
             continue;
         }
         for (size_t j = 0; pi->dependencies && pi->dependencies[j]; j++) {
-            if (iseq(name, pi->dependencies[j])) {
+            const char *expr = pi->dependencies[j];
+            if (!dependency_contains(expr, name)) {
+                continue;
+            }
+            // If another alternative of the same dependency is still installed,
+            // this package remains satisfied after removing the target.
+            bool other_installed = false;
+            const char *cursor = expr;
+            char *alt = NULL;
+            while ((alt = dependency_next_alternative(&cursor)) != NULL) {
+                if (alt[0] != '\0' && alt[0] != '@' && !iseq(alt, name)) {
+                    Package dep = { 0 };
+                    dep.name = alt;
+                    if (package_is_installed(&dep)) {
+                        other_installed = true;
+                    }
+                }
+                free(alt);
+                if (other_installed) {
+                    break;
+                }
+            }
+            if (!other_installed) {
                 resolve_reverse_dependency_fn(packages[i]);
             }
         }

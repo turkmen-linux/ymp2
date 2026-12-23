@@ -69,22 +69,12 @@ static bool dependency_installed(const char *name) {
     if (!name || strlen(name) == 0 || name[0] == '@') {
         return true;
     }
-    Package dep = { 0 };
-    dep.name = name;
-    return package_is_installed(&dep);
+    return dependency_is_installed(name);
 }
 
 // Search loaded repositories for a package of the requested kind.
 static bool dependency_in_repository(Repository **repos, const char *name, bool is_source) {
-    if (!repos) {
-        return false;
-    }
-    for (size_t i = 0; repos[i]; i++) {
-        if (repository_get(repos[i], name, is_source)) {
-            return true;
-        }
-    }
-    return false;
+    return dependency_in_repositories(repos, name, is_source);
 }
 
 // Validate a dependency list, lazily loading repositories on first lookup.

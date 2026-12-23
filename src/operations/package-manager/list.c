@@ -204,8 +204,11 @@ static void list_digraph_package(const char *name, Repository **repos, array *se
         return;
     }
     for (size_t i = 0; pkg->dependencies && pkg->dependencies[i]; i++) {
-        print("\"%s\" -> \"%s\" [color=\"#647045\"];\n", name, pkg->dependencies[i]);
-        list_digraph_package(pkg->dependencies[i], repos, seen);
+        char *selected = dependency_select_available(pkg->dependencies[i], repos, false);
+        const char *target = selected ? selected : pkg->dependencies[i];
+        print("\"%s\" -> \"%s\" [color=\"#647045\"];\n", name, target);
+        list_digraph_package(target, repos, seen);
+        free(selected);
     }
     if (owned) {
         package_unref(pkg);

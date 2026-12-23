@@ -75,7 +75,10 @@ Fields:
 
 - `name`, `version`, `release`, `description` — package identity.
 - `arch` — architecture string recorded from `uname -m` by the build.
-- `depends` — runtime dependency list.
+- `depends` — runtime dependency list. An entry may list alternatives
+  separated by `|` (for example `python3.14|python3.13`); alternatives are
+  evaluated left to right, preferring an already installed package first and
+  then the first alternative available in the configured repositories.
 - `group` — package group list (read by package loading and dependency
   resolution).
 - `unsafe: true` — marks a package that requires `--unsafe` during

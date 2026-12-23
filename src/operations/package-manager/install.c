@@ -102,9 +102,7 @@ static bool install_schedule(char *name, jobs *download_jobs, jobs *install_jobs
         bool ok = true;
         if (!get_bool("ignore-dependency")) {
             for (size_t i = 0; p->dependencies && p->dependencies[i]; i++) {
-                Package dep = { 0 };
-                dep.name = p->dependencies[i];
-                if (package_is_installed(&dep)) {
+                if (dependency_is_installed(p->dependencies[i])) {
                     continue;
                 }
                 if (!install_schedule(p->dependencies[i], download_jobs, install_jobs)) {
