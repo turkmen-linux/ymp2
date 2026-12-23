@@ -540,20 +540,11 @@ visible bool package_extract(Package *pkg) {
     }
 
     if (!found_data) {
+        // Meta packages legitimately have no payload archive; keep going so
+        // their metadata, files and links are still registered as installed.
         char *msg = build_string(_("Package data archive not found: %s\n"), tmpdir);
         warning("%s", msg);
-        error_add(msg);
         free(msg);
-        for (size_t k = 0; files[k]; k++) {
-            free(files[k]);
-        }
-        free(files);
-        free(tmpdir);
-        free(rootfs);
-        free(metadata_dir);
-        free(files_dir);
-        free(links_dir);
-        return false;
     }
 
     for (size_t k = 0; files[k]; k++) {
