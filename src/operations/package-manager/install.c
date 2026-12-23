@@ -180,8 +180,8 @@ static int install_main(char **args) {
         install_jobs->parallel = 1;
     }
 
-    // base packages upgrade first
-    if (repos != NULL) {
+    // Base packages upgrade first unless dependencies are ignored.
+    if (repos != NULL && !get_bool("ignore-dependency")) {
         install_schedule("@sys.base", download_jobs, install_jobs);
     }
 

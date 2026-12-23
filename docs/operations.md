@@ -172,8 +172,9 @@ Options:
   during per-package sync (a warning is printed); packages are still
   synchronized into `${DESTDIR}`.
 
-When repositories are configured, the virtual `@sys.base` group is scheduled
-before requested packages. After installation, quarantine is validated and
+When repositories are configured and `--ignore-dependency` is not set, the
+virtual `@sys.base` group is scheduled before requested packages. After
+installation, quarantine is validated and
 synchronized, and `ldconfig` is run when `DESTDIR` is `/` and the process is
 root. Local package dependencies are also resolved recursively unless
 `--ignore-dependency` is set.
