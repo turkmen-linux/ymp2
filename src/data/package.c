@@ -524,10 +524,7 @@ visible bool package_extract(Package *pkg) {
                 return false;
             }
 
-            // Set the target for the data extraction to the root filesystem.
-            // Installed package files must use 0755 permissions for
-            // compatibility with packages created by older ymp versions.
-            data->preserve_perm = false;
+            // Set the target for the data extraction to the root filesystem
             archive_set_target(data, rootfs);
             archive_extract_all(data);  // Extract all contents of the data archive
 

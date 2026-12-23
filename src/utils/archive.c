@@ -24,7 +24,7 @@ visible Archive *archive_new() {
     data->add_list_size = 0;
     data->errors = array_new();
     data->a = array_new();
-    data->preserve_perm = true;
+    data->preserve_perm = false;
     return data;
 }
 
