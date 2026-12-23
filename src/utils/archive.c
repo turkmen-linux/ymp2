@@ -239,55 +239,6 @@ static bool archive_symlink_target_is_safe(const char *entry_path, const char *t
     return true;
 }
 
-static bool archive_path_in_prefix_list(const char *path, char *list[]) {
-    const char *p = path;
-    while (*p == '/' || (p[0] == '.' && p[1] == '/')) {
-        p += (*p == '/') ? 1 : 2;
-    }
-    for (size_t i = 0; list[i] != NULL; i++) {
-        size_t len = strlen(list[i]);
-        if (strncmp(p, list[i], len) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Check whether a path is inside a standard binary/library directory or the
-// sysconf script directory.
-static bool archive_path_needs_exec_perm(const char *path) {
-    if (!path) {
-        return false;
-    }
-    char *exec_prefixes[] = {
-        "bin/",
-        "sbin/",
-        "lib/",
-        "lib32/",
-        "lib64/",
-        "libx32/",
-        "usr/bin/",
-        "usr/sbin/",
-        "usr/lib/",
-        "usr/lib32/",
-        "usr/lib64/",
-        "usr/libx32/",
-        "usr/libexec/",
-        "usr/local/bin/",
-        "usr/local/sbin/",
-        "usr/local/lib/",
-        "usr/local/lib32/",
-        "usr/local/lib64/",
-        "usr/local/libx32/",
-        "usr/local/libexec/",
-        "usr/games/",
-        "usr/local/games/",
-        "etc/sysconf.d/",
-        NULL
-    };
-    return archive_path_in_prefix_list(path, exec_prefixes);
-}
-
 // Check each existing parent component of rel for symlinks so extraction does
 // not follow a previously created link to a location outside root.
 static bool archive_parent_has_symlink(const char *root, const char *rel) {
@@ -423,10 +374,8 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
             fclose(file);
             if (data->preserve_perm) {
                 chmod(target_file, perm);
-            } else if (archive_path_needs_exec_perm(entry_path)) {
-                chmod(target_file, 0755);
             } else {
-                chmod(target_file, 0644);
+                chmod(target_file, 0755);
             }
             free(target_file);
         } else {
