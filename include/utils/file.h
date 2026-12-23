@@ -153,6 +153,12 @@ char** find(const char* path);
  * @param buf The destination buffer.
  * @param buf_len The size of the destination buffer.
  * @param bytes The number of bytes to format.
+ *
+ * @code
+ * char size[32];
+ * format_size(size, sizeof(size), 1536);
+ * printf("downloaded %s\n", size); // "1.5KB"
+ * @endcode
  */
 void format_size(char *buf, size_t buf_len, size_t bytes);
 
@@ -182,8 +188,22 @@ void format_size(char *buf, size_t buf_len, size_t bytes);
  *
  * @warning This function does not handle commands that require user input
  *          or commands that may block indefinitely.
+ *
+ * @code
+ * char *cmd[] = { "uname", "-m", NULL };
+ * char *arch = getoutput_unshare(cmd, 0);
+ * if (arch) {
+ *     printf("architecture: %s\n", arch);
+ *     free(arch);
+ * }
+ * @endcode
  */
 char* getoutput_unshare(char* argv[], int flags);
+
+/**
+ * @brief Convenience macro for getoutput_unshare() with no unshare flags.
+ * @param A NULL-terminated command argument array.
+ */
 #define getoutput(A) getoutput_unshare(A, 0)
 
 /**
@@ -236,6 +256,12 @@ bool copy_file(const char *sourceFile, const char *destFile);
  *          without any confirmation. Ensure that you want to overwrite existing files.
  *
  * @see copy_file() for the function that handles file copying.
+ *
+ * @code
+ * if (!copy_directory("/tmp/source-tree", "/tmp/target-tree")) {
+ *     fprintf(stderr, "directory copy failed\n");
+ * }
+ * @endcode
  */
 bool copy_directory(const char *sourceDir, const char *destDir);
 
@@ -248,6 +274,12 @@ bool copy_directory(const char *sourceDir, const char *destDir);
  * @param src The source path.
  * @param dest The destination path.
  * @return true if the move succeeded, false otherwise.
+ *
+ * @code
+ * if (!move_file("/tmp/package.ymp", "/var/cache/package.ymp")) {
+ *     fprintf(stderr, "move failed\n");
+ * }
+ * @endcode
  */
 bool move_file(const char* src, const char* dest);
 /**
@@ -282,8 +314,10 @@ char* sreadlink(const char* path);
  * @param path The path to the file where data will be written.
  * @param data The data to be written to the file.
  *
+ * @code
+ * writefile("/tmp/hello.txt", "Hello, world\n");
+ * @endcode
  */
-
 void writefile(const char* path, const char* data);
 
 /**
@@ -293,6 +327,12 @@ void writefile(const char* path, const char* data);
  * @param path The path of target file or directory
  *
  * @return true if all files or directories successfully removed.
+ *
+ * @code
+ * create_dir("/tmp/ymp-example");
+ * writefile("/tmp/ymp-example/data.txt", "hello\n");
+ * remove_all("/tmp/ymp-example");
+ * @endcode
  */
 bool remove_all(const char* path);
 

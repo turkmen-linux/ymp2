@@ -18,16 +18,16 @@ extern void center_window(int w, int h);
 extern void draw_text(const char *text, int y_start, bool center);
 
 // Count newlines safely even when the text pointer is NULL.
-#define count_line(A)                     \
-    do {                                  \
-        const char *_cl = (A);             \
-        if (_cl) {                        \
+#define count_line(A)                         \
+    do {                                      \
+        const char *_cl = (A);                \
+        if (_cl) {                            \
             for (size_t i = 0; _cl[i]; i++) { \
-                if (_cl[i] == '\n') {     \
-                    h++;                  \
-                }                         \
-            }                             \
-        }                                 \
+                if (_cl[i] == '\n') {         \
+                    h++;                      \
+                }                             \
+            }                                 \
+        }                                     \
     } while (0)
 
 // Redraw the message dialog using saved_title/saved_msg/saved_msg_type,

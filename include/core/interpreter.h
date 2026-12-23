@@ -20,19 +20,34 @@
  * @return A pointer to an array of strings (char**) containing the parsed arguments.
  *         The caller is responsible for freeing the returned array.
  *         Returns NULL if parsing fails or if args is NULL.
+ *
+ * @code
+ * char *argv[] = { "ymp-cli", "--verbose", "install", "curl", NULL };
+ * char **parsed = parse_args(argv, false);
+ * if (parsed) {
+ *     // parsed[0] is the operation name, remaining entries are its arguments
+ * }
+ * @endcode
  */
 char** parse_args(char** args, bool free_strings);
 
 /**
- * @brief Executes a script file.
+ * @brief Executes ympsh script contents.
  *
- * This function runs a script specified by the given file path. It reads the script,
- * interprets its contents, and executes the commands within it.
+ * Interprets the provided script text and executes its commands.
  *
- * @param script A pointer to a string (const char*) representing the path to the script file.
- *               The script must be accessible and readable.
+ * @param script NUL-terminated string containing the ympsh script source.
  * @return An integer indicating the success or failure of the script execution.
  *         Returns 0 on success, or a non-zero error code on failure.
+ *
+ * @code
+ * int status = run_script(
+ *     "set name World\n"
+ *     "print Hello $name\n");
+ * if (status != 0) {
+ *     fprintf(stderr, "script failed\n");
+ * }
+ * @endcode
  */
 int run_script(const char* script);
 

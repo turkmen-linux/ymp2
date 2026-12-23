@@ -46,6 +46,12 @@
  *             the defined log levels (PRINT, DEBUG, WARNING, INFO).
  * @param status A boolean value indicating whether to enable (true) or
  *               disable (false) logging for the specified type.
+ *
+ * @code
+ * logger_set_status(DEBUG, true);
+ * logger_set_status(WARNING, false);
+ * info("processed %d files\n", 3);
+ * @endcode
  */
 void logger_set_status(int type, bool status);
 
@@ -63,6 +69,10 @@ void logger_set_status(int type, bool status);
  * @param format The format string for the message, similar to printf.
  * @param ... Additional arguments for the format string.
  * @return An integer indicating the success or failure of the print operation.
+ *
+ * @code
+ * print_fn(__func__, __FILE__, __LINE__, INFO, "count = %d\n", 42);
+ * @endcode
  */
 int print_fn(const char* caller, const char* file, int line, int type, const char* format, ...);
 
@@ -97,6 +107,11 @@ int print_fn(const char* caller, const char* file, int line, int type, const cha
  *
  * @param A The format string for the message.
  * @param ... Additional arguments for the format string.
+ *
+ * @code
+ * info("Downloading %s\n", "example.tar.gz");
+ * warning("Retrying %d time(s)\n", 2);
+ * @endcode
  */
 #define info(A, ...)    print_fn(NULL, NULL, 0, INFO, A, ##__VA_ARGS__)
 

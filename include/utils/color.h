@@ -12,9 +12,12 @@
 
 #include <ncurses.h>
 
+/** @brief Value for bold text styling in color_print(). */
 #define BOLD true
+/** @brief Value for normal (non-bold) text styling in color_print(). */
 #define NORMAL false
 
+/** @brief Value selecting the terminal default foreground color. */
 #define COLOR_DEFAULT -1
 
 /**
@@ -24,6 +27,12 @@
  * @param color ANSI color code from ncurses
  * @param fmt   Printf-style format string
  * @param ...   Format arguments
+ *
+ * @code
+ * color_set_enabled(true);
+ * color_print(BOLD, COLOR_RED, "Error: %s\n", "file not found");
+ * color_print(NORMAL, COLOR_GREEN, "Done\n");
+ * @endcode
  */
 void color_print(bool bold, int color, const char *fmt, ...);
 

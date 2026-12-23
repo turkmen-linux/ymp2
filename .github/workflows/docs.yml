@@ -1,0 +1,74 @@
+name: Documentation
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - ".github/workflows/docs.yml"
+      - "docs/**"
+      - "include/**"
+      - "Readme.md"
+      - "LICENSE.md"
+      - "meson.build"
+      - "meson_options.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install documentation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            doxygen graphviz meson ninja-build pkg-config gcc \
+            libarchive-dev libcurl4-openssl-dev libssl-dev libncurses-dev gettext
+
+      - name: Configure
+        run: |
+          meson setup build \
+            -Ddocs=true \
+            -Dexamples=false \
+            -Dplugins=false \
+            -Dgettext=false \
+            -Dmisc-langs=false \
+            -Dbuild_plugins=false
+
+      - name: Generate Doxygen documentation
+        run: |
+          ninja -C build docs/doxygen.stamp
+          touch build/docs/html/.nojekyll
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/docs/html
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

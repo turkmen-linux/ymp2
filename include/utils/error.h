@@ -33,6 +33,15 @@ invisible void error(int status);
  *
  * @param error Pointer to an array that holds error information.
  * @param message The error message to be added to the error array.
+ *
+ * @code
+ * array *errors = array_new();
+ * error_add_fn(errors, "Failed to open file\n");
+ * if (has_error_fn(errors)) {
+ *     error_fn(errors, 0);
+ * }
+ * array_unref(errors);
+ * @endcode
  */
 void error_add_fn(array* error, const char* message);
 /** @cond */

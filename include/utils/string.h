@@ -34,8 +34,8 @@ char* readfile(const char *path);
 /**
  * @brief Compares two strings for equality.
  *
- * @param A The first string to compare.
- * @param B The second string to compare.
+ * @param a The first string to compare.
+ * @param b The second string to compare.
  * @return true if the strings are equal, false otherwise.
  */
 static inline bool iseq(const char *a, const char *b) {
@@ -58,6 +58,13 @@ long count_tab(const char* data);
  * @param f The delimiter to use for joining.
  * @param array The array of strings to join.
  * @return A new string containing the joined strings.
+ *
+ * @code
+ * char *items[] = { "usr", "share", "ymp", NULL };
+ * char *path = join("/", items);
+ * // path == "usr/share/ymp"
+ * free(path);
+ * @endcode
  */
 char* join(const char* f, char** array);
 
@@ -75,6 +82,12 @@ char* str_add(const char* str1, const char* str2);
  *
  * @param data The string to trim.
  * @return A new string with whitespace removed from both ends.
+ *
+ * @code
+ * char *clean = trim("  value  ");
+ * printf("[%s]\n", clean); // "[value]"
+ * free(clean);
+ * @endcode
  */
 char* trim(const char* data);
 
@@ -99,6 +112,12 @@ char* url_decode(const char *input);
  *
  * @param input The string to encode.
  * @return A new string containing the URL-encoded result.
+ *
+ * @code
+ * char *encoded = url_encode("a b/c");
+ * printf("%s\n", encoded); // "a%20b%2Fc"
+ * free(encoded);
+ * @endcode
  */
 char* url_encode(const char *input);
 
@@ -106,8 +125,8 @@ char* url_encode(const char *input);
  * @brief Checks if a string ends with a specified suffix.
  *
  * @param data The string to check.
- * @param f The suffix to check for.
- * @return 1 if data ends with f, 0 otherwise.
+ * @param suffix The suffix to check for.
+ * @return 1 if data ends with suffix, 0 otherwise.
  */
 static inline bool endswith(const char *data, const char *suffix) {
     size_t data_len = strlen(data);
@@ -120,8 +139,8 @@ static inline bool endswith(const char *data, const char *suffix) {
  * @brief Checks if a string starts with a specified prefix.
  *
  * @param data The string to check.
- * @param f The prefix to check for.
- * @return 1 if data starts with f, 0 otherwise.
+ * @param prefix The prefix to check for.
+ * @return 1 if data starts with prefix, 0 otherwise.
  */
 static inline bool startswith(const char *data, const char *prefix) {
     size_t prefix_len = strlen(prefix);
@@ -248,6 +267,14 @@ char* strip(const char* str);
  *
  * @return A dynamically allocated UUID string, or NULL on failure.
  *         The caller must free the returned string.
+ *
+ * @code
+ * char *id = generate_uuid();
+ * if (id) {
+ *     printf("build id: %s\n", id);
+ *     free(id);
+ * }
+ * @endcode
  */
 char* generate_uuid();
 

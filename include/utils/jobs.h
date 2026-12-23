@@ -61,6 +61,19 @@ void jobs_unref(jobs *j);
  * @param ctx Context for the job.
  * @param args Arguments to pass to the callback function.
  * @param ... Additional arguments for the callback function (if needed).
+ *
+ * @code
+ * static int work(void *ctx, void *args) {
+ *     printf("job: %s\n", (char *) args);
+ *     return 0;
+ * }
+ *
+ * jobs *j = jobs_new();
+ * jobs_add(j, (callback) work, NULL, "/tmp/file-a");
+ * jobs_add(j, (callback) work, NULL, "/tmp/file-b");
+ * jobs_run(j);
+ * jobs_unref(j);
+ * @endcode
  */
 void jobs_add(jobs* j, callback call, void* ctx, void* args, ...);
 

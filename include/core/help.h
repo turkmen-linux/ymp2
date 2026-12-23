@@ -59,6 +59,13 @@ void help_add_string(Help* h, const char* string);
  * @param h A pointer to the Help structure.
  * @param name The name of the parameter to be added.
  * @param description The description of the parameter.
+ *
+ * @code
+ * Help *help = help_new();
+ * help_add_string(help, "FILE... : files to process");
+ * help_add_parameter(help, "--verbose", "enable verbose output");
+ * help_unref(help);
+ * @endcode
  */
 void help_add_parameter(Help* h, const char* name, const char* description);
 

@@ -390,8 +390,8 @@ visible Package **resolve_dependency(char *name) {
         error_add("Memory allocation failed while resolving dependencies.\n");
         return NULL;
     }
-    resolved_count = 0;                          // reset resolve count
-    resolved_total = 1024;                       // capacity must match the allocation above
+    resolved_count = 0;     // reset resolve count
+    resolved_total = 1024;  // capacity must match the allocation above
     if (cache) {
         array_unref(cache);
     }
@@ -428,8 +428,8 @@ visible Package **resolve_reverse_dependency(char *name) {
         error_add("Memory allocation failed while resolving dependencies.\n");
         return NULL;
     }
-    resolved_count = 0;                          // reset resolve count
-    resolved_total = 1024;                       // capacity must match the allocation above
+    resolved_count = 0;     // reset resolve count
+    resolved_total = 1024;  // capacity must match the allocation above
     if (cache) {
         array_unref(cache);
     }

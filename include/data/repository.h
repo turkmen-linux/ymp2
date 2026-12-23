@@ -43,6 +43,13 @@ Repository* repository_new();
  *
  * @param repo Pointer to the Repository instance.
  * @param path The path to the index file.
+ *
+ * @code
+ * Repository *repo = repository_new();
+ * repository_load_from_index(repo, "/var/lib/ymp/index/main.yaml");
+ * printf("packages: %zu\n", repo->package_count);
+ * repository_unref(repo);
+ * @endcode
  */
 void repository_load_from_index(Repository* repo, const char* path);
 
@@ -51,6 +58,19 @@ void repository_load_from_index(Repository* repo, const char* path);
  *
  * @param repo Pointer to the Repository instance.
  * @param data The data string containing package information.
+ *
+ * @code
+ * const char *index =
+ *     "index:\n"
+ *     "  address: https://repo.example/$uri\n"
+ *     "  package:\n"
+ *     "    name: demo\n"
+ *     "    version: 1.0\n"
+ *     "    release: 1\n"
+ *     "    uri: /demo-1.0-1.ymp\n";
+ * Repository *repo = repository_new();
+ * repository_load_from_data(repo, index);
+ * @endcode
  */
 void repository_load_from_data(Repository* repo, const char* data);
 

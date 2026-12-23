@@ -1,9 +1,68 @@
-PROJECT_NAME           = "Ymp"
-INPUT                  = @INPUT@
+# Doxygen configuration for ymp2.
+# This file is a template; Meson substitutes @...@ values from docs/meson.build.
+
+PROJECT_NAME           = "@PROJECT_NAME@"
+PROJECT_NUMBER         = "@PROJECT_VERSION@"
+PROJECT_BRIEF          = "Turkish package manager and libymp API"
 OUTPUT_DIRECTORY       = @OUTPUT@
-GENERATE_HTML          = YES
-GENERATE_TREEVIEW      = YES
-GENERATE_MAN           = YES
+OUTPUT_LANGUAGE        = English
+
+# Documentation inputs: Markdown guides, public API headers and the
+# top-level README/LICENSE. Internal sources are intentionally excluded.
+INPUT                  = @INPUT@
+USE_MDFILE_AS_MAINPAGE = @MAINPAGE@
+FILE_PATTERNS          = *.c *.h *.md
 RECURSIVE              = YES
+EXCLUDE_PATTERNS       = */build/* */obj-*/*
+
+# Extract documentation from all public declarations even when a declaration
+# has not yet been annotated with Doxygen comments.
 EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = NO
+JAVADOC_AUTOBRIEF      = YES
+OPTIMIZE_OUTPUT_FOR_C  = YES
+MARKDOWN_SUPPORT       = YES
+AUTOLINK_SUPPORT       = YES
+INPUT_ENCODING         = UTF-8
+
+# HTML output with navigation tree, search and source browsing.
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_TREEVIEW      = YES
+SEARCHENGINE           = YES
+ALPHABETICAL_INDEX     = YES
+
+# Also keep the man-page output used by the Meson docs target.
+GENERATE_MAN           = YES
+MAN_OUTPUT             = man
+
+# Other output formats are unnecessary for GitHub Pages.
+GENERATE_LATEX         = NO
+GENERATE_XML           = NO
+GENERATE_RTF           = NO
+
+# Include source listings and cross-references in the HTML pages.
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = YES
+STRIP_CODE_COMMENTS    = NO
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+REFERENCES_LINK_SOURCE = YES
+VERBATIM_HEADERS       = YES
+
+# Optional Graphviz diagrams when dot is available.
+HAVE_DOT               = @HAVE_DOT@
+DOT_IMAGE_FORMAT       = svg
+INTERACTIVE_SVG        = YES
+CALL_GRAPH             = NO
+CALLER_GRAPH           = NO
+
+# Keep builds readable and avoid failing on intentionally undocumented
+# internal helpers.
 QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO
+WARN_AS_ERROR          = NO

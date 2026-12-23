@@ -196,6 +196,14 @@ void ymp_reload_config(void);
  * @brief Reads a value from a dotted configuration section such as
  *        "package.use" for the given key/package name.
  * @return Newly allocated value or NULL when not found.
+ *
+ * @code
+ * char *use = ymp_get_config_value("package.use", "busybox");
+ * if (use) {
+ *     printf("busybox use flags: %s\n", use);
+ *     free(use);
+ * }
+ * @endcode
  */
 char *ymp_get_config_value(const char *section, const char *key);
 
@@ -209,6 +217,12 @@ char *ymp_get_config_value(const char *section, const char *key);
  *
  * @param ymp Pointer to the Ymp instance where the plugin will be loaded.
  * @param path The path to the plugin file to be loaded.
+ *
+ * @code
+ * Ymp *ymp = ymp_init();
+ * load_plugin(ymp, "/usr/lib/ymp/plugins/libymp_hello.so");
+ * ymp_unref(ymp);
+ * @endcode
  */
 void load_plugin(Ymp *ymp, const char* path);
 #endif

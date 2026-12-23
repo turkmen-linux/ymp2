@@ -27,6 +27,12 @@
  *
  * @warning Ensure that the package manager is initialized before calling this
  *          function to avoid undefined behavior.
+ *
+ * @code
+ * if (!quarantine_validate()) {
+ *     fprintf(stderr, "quarantine validation failed\n");
+ * }
+ * @endcode
  */
 bool quarantine_validate();
 
@@ -48,6 +54,12 @@ bool quarantine_validate();
  * @warning Ensure that the package manager is initialized and that the
  *          package is verified before calling this function to avoid
  *          undefined behavior.
+ *
+ * @code
+ * if (quarantine_sync("example") != 0) {
+ *     fprintf(stderr, "failed to sync example from quarantine\n");
+ * }
+ * @endcode
  */
 int quarantine_sync(const char* name);
 
@@ -66,6 +78,10 @@ int quarantine_sync(const char* name);
  *
  * @warning Use this function with caution, as it may expose the system to
  *          previously quarantined packages that could be harmful.
+ *
+ * @code
+ * quarantine_reset();
+ * @endcode
  */
 void quarantine_reset();
 #endif

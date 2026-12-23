@@ -32,14 +32,22 @@ typedef struct {
 } Archive;
 
 
+/** @brief Archive format identifier for ZIP archives. */
 #define zip 0
+/** @brief Archive format identifier for tar archives. */
 #define tar 1
+/** @brief Archive format identifier for 7z/p7zip archives. */
 #define p7zip 2
+/** @brief Archive format identifier for cpio archives. */
 #define cpio 3
+/** @brief Archive format identifier for Unix ar archives. */
 #define ar 4
 
+/** @brief Compression filter identifier for uncompressed output. */
 #define filter_none 0
+/** @brief Compression filter identifier for gzip output. */
 #define filter_gzip 1
+/** @brief Compression filter identifier for xz output. */
 #define filter_xz 2
 
 /**
@@ -63,6 +71,15 @@ Archive* archive_new();
  * @param path Path to the archive file.
  *
  * @return true if archive load success.
+ *
+ * @code
+ * Archive *a = archive_new();
+ * if (archive_load(a, "package.tar.gz")) {
+ *     archive_set_target(a, "/tmp/output");
+ *     archive_extract_all(a);
+ * }
+ * archive_unref(a);
+ * @endcode
  */
 bool archive_load(Archive *data, const char* path);
 
@@ -109,6 +126,16 @@ bool archive_is_archive(Archive *data, const char *path);
  * @param data Pointer to the Archive instance.
  * @param len Pointer to an integer to store the number of files.
  * @return An array of file names contained in the archive.
+ *
+ * @code
+ * size_t count = 0;
+ * char **files = archive_list_files(a, &count);
+ * for (size_t i = 0; i < count; i++) {
+ *     printf("%s\n", files[i]);
+ *     free(files[i]);
+ * }
+ * free(files);
+ * @endcode
  */
 char** archive_list_files(Archive *data, size_t* len);
 
@@ -124,6 +151,15 @@ void archive_add(Archive *data, const char *path);
  * @brief Creates an archive with the specified files.
  *
  * @param data Pointer to the Archive instance.
+ *
+ * @code
+ * Archive *a = archive_new();
+ * archive_set_path(a, "example.tar.gz");
+ * archive_set_type(a, "tar", "gzip");
+ * archive_add(a, "README.md");
+ * archive_create(a);
+ * archive_unref(a);
+ * @endcode
  */
 void archive_create(Archive *data);
 
@@ -133,6 +169,14 @@ void archive_create(Archive *data);
  * @param data Pointer to the Archive instance.
  * @param file_path Path of the file to read from the archive.
  * @return A string containing the file's contents, or NULL on failure.
+ *
+ * @code
+ * char *metadata = archive_readfile(a, "metadata.yaml");
+ * if (metadata) {
+ *     printf("%s", metadata);
+ *     free(metadata);
+ * }
+ * @endcode
  */
 char* archive_readfile(Archive *data, const char *file_path);
 
@@ -151,6 +195,14 @@ void archive_set_type(Archive *data, const char* form, const char* filt);
  * @param data Pointer to the Archive instance.
  * @param outname Name of the output archive file.
  * @param filename Array of file names to include in the archive.
+ *
+ * @code
+ * Archive *a = archive_new();
+ * archive_set_type(a, "tar", "gzip");
+ * char *entries[] = { "README.md", "docs/index.md", NULL };
+ * archive_write(a, "docs.tar.gz", entries);
+ * archive_unref(a);
+ * @endcode
  */
 void archive_write(const Archive *data, const char *outname, char **filename);
 

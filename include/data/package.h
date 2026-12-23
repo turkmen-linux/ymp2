@@ -69,6 +69,14 @@ Package* package_new();
  *          state before calling this function.
  *
  * @return true if the extraction was successful, false otherwise.
+ *
+ * @code
+ * Package *pkg = package_new();
+ * if (pkg && package_load_from_file(pkg, "/path/to/example.ymp")) {
+ *     printf("package: %s %s\n", pkg->name, pkg->version);
+ * }
+ * package_unref(pkg);
+ * @endcode
  */
 bool package_load_from_file(Package* pkg, const char* path);
 
@@ -85,6 +93,16 @@ bool package_load_from_file(Package* pkg, const char* path);
  *                  otherwise, it treats it as binary package data.
  *
  * @return true if the extraction was successful, false otherwise.
+ *
+ * @code
+ * Package *pkg = package_new();
+ * const char *meta =
+ *     "ymp:\n  package:\n    name: demo\n    version: 1.0\n";
+ * if (pkg && package_load_from_metadata(pkg, meta, false)) {
+ *     printf("loaded %s %s\n", pkg->name, pkg->version);
+ * }
+ * package_unref(pkg);
+ * @endcode
  */
 bool package_load_from_metadata(Package* pkg, const char* metadata, bool is_source);
 
@@ -97,6 +115,15 @@ bool package_load_from_metadata(Package* pkg, const char* metadata, bool is_sour
  * @param repo_uri A pointer to a string that contains the URI of the repository.
  *
  * @return true if the extraction was successful, false otherwise.
+ *
+ * @code
+ * Package *pkg = package_new();
+ * if (pkg &&
+ *     package_download(pkg, "https://repo.example/packages/demo.ymp")) {
+ *     printf("cached at %s\n", pkg->path);
+ * }
+ * package_unref(pkg);
+ * @endcode
  */
 bool package_download(Package* pkg, const char* repo_uri);
 
@@ -110,6 +137,16 @@ bool package_download(Package* pkg, const char* repo_uri);
  *            to be extracted.
  *
  * @return true if the extraction was successful, false otherwise.
+ *
+ * @code
+ * Package *pkg = package_new();
+ * if (pkg && package_load_from_file(pkg, "/tmp/demo.ymp")) {
+ *     if (!package_extract(pkg)) {
+ *         fprintf(stderr, "extraction failed\n");
+ *     }
+ * }
+ * package_unref(pkg);
+ * @endcode
  */
 bool package_extract(Package* pkg);
 
@@ -155,6 +192,16 @@ bool package_is_installed(Package *pkg);
  *
  * @return bool Returns true if the package was successfully loaded, 
  *              or false if the package could not be found or failed to load.
+ *
+ * @code
+ * Package *pkg = package_new();
+ * if (pkg && package_load_from_installed(pkg, "busybox")) {
+ *     printf("busybox is installed, release %d\n", pkg->release);
+ * } else {
+ *     printf("busybox is not installed\n");
+ * }
+ * package_unref(pkg);
+ * @endcode
  */
 bool package_load_from_installed(Package* pkg, const char* name);
 

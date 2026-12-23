@@ -176,6 +176,12 @@ void array_uniq(array *arr);
  * @param arr Pointer to the dynamic array.
  * @param value The string to insert.
  * @param index The index at which to insert the string.
+ *
+ * @code
+ * array_add(arr, "first");
+ * array_add(arr, "last");
+ * array_insert(arr, "middle", 1); // first, middle, last
+ * @endcode
  */
 void array_insert(array *arr, const char* value, size_t index);
 
@@ -214,8 +220,13 @@ void array_unref(array *arr);
  * This function removes all string from dynamic array.
  *
  * @param arr Pointer to the dynamic array.
+ *
+ * @code
+ * array_add(arr, "one");
+ * array_add(arr, "two");
+ * array_clear(arr); // size becomes 0, capacity is retained
+ * @endcode
  */
-
 void array_clear(array *arr);
 
 /**
@@ -225,6 +236,12 @@ void array_clear(array *arr);
  *
  * @param arr Pointer to the dynamic array.
  * @param index The index of the element to remove.
+ *
+ * @code
+ * array_add(arr, "a");
+ * array_add(arr, "b");
+ * array_pop(arr, 0); // now contains only "b"
+ * @endcode
  */
 void array_pop(array *arr, size_t index);
 
@@ -236,6 +253,12 @@ void array_pop(array *arr, size_t index);
  * @param arr Pointer to the dynamic array.
  * @param item The string to check for existence in the array.
  * @return `true` if the item exists in the array, `false` otherwise.
+ *
+ * @code
+ * if (array_has(arr, "debug")) {
+ *     printf("debug flag present\n");
+ * }
+ * @endcode
  */
 bool array_has(array *arr, const char* item);
 
@@ -246,6 +269,12 @@ bool array_has(array *arr, const char* item);
  *
  * @param arr Pointer to the dynamic array.
  * @param item The string to remove from the array.
+ *
+ * @code
+ * array_add(arr, "foo");
+ * array_add(arr, "bar");
+ * array_remove(arr, "foo"); // only "bar" remains
+ * @endcode
  */
 void array_remove(array* arr, const char* item);
 

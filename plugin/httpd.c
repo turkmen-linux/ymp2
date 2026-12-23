@@ -95,12 +95,23 @@ static char *html_escape(const char *text) {
     for (size_t i = 0; text[i]; i++) {
         const char *rep = NULL;
         switch (text[i]) {
-        case '&': rep = "&amp;"; break;
-        case '<': rep = "&lt;"; break;
-        case '>': rep = "&gt;"; break;
-        case '"': rep = "&quot;"; break;
-        case '\'': rep = "&#39;"; break;
-        default: break;
+        case '&':
+            rep = "&amp;";
+            break;
+        case '<':
+            rep = "&lt;";
+            break;
+        case '>':
+            rep = "&gt;";
+            break;
+        case '"':
+            rep = "&quot;";
+            break;
+        case '\'':
+            rep = "&#39;";
+            break;
+        default:
+            break;
         }
         char one[2] = { text[i], '\0' };
         array_add(out, rep ? rep : one);
@@ -319,8 +330,8 @@ static void *handle_client(void *arg) {
     // children, preventing traversal outside the served directory.
     size_t serve_len = strlen(serve_path);
     bool inside_serve = (serve_len == 1 && serve_path[0] == '/') ||
-        (strncmp(path, serve_path, serve_len) == 0 &&
-         (path[serve_len] == '\0' || path[serve_len] == '/'));
+                        (strncmp(path, serve_path, serve_len) == 0 &&
+                         (path[serve_len] == '\0' || path[serve_len] == '/'));
     if (!inside_serve) {
         res = "HTTP/1.1 403 Forbidden\n\n";
         goto write_response;

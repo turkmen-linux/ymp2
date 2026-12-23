@@ -61,6 +61,16 @@ char* yaml_get_value(const char *data, const char *name);
  * @param name The name of the values to retrieve.
  * @param count A pointer to an integer that will be set to the number of values retrieved.
  * @return A pointer to an array of strings containing the values, or NULL if the name does not exist.
+ *
+ * @code
+ * int count = 0;
+ * char **deps = yaml_get_array(metadata, "depends", &count);
+ * for (int i = 0; i < count; i++) {
+ *     printf("dependency: %s\n", deps[i]);
+ *     free(deps[i]);
+ * }
+ * free(deps);
+ * @endcode
  */
 char** yaml_get_array(const char *data, const char *name, int *count);
 
@@ -71,6 +81,18 @@ char** yaml_get_array(const char *data, const char *name, int *count);
  * @param path The name of the area to retrieve.
  * @param area_count A pointer to an integer that will be set to the number of areas retrieved.
  * @return A pointer to an array of strings containing the areas, or NULL if the area does not exist.
+ *
+ * @code
+ * int count = 0;
+ * char **packages = yaml_get_area_list(index, "package", &count);
+ * for (int i = 0; i < count; i++) {
+ *     char *name = yaml_get_value(packages[i], "name");
+ *     printf("package: %s\n", name);
+ *     free(name);
+ *     free(packages[i]);
+ * }
+ * free(packages);
+ * @endcode
  */
 char** yaml_get_area_list(const char* fdata, const char* path, int* area_count);
 

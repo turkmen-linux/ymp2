@@ -29,6 +29,11 @@ size_t get_epoch();
  * already running. If another instance is found, it may terminate
  * the current instance or take appropriate action to prevent
  * multiple instances from running simultaneously.
+ *
+ * @code
+ * single_instance();
+ * // Safe to continue: no other instance holds the lock.
+ * @endcode
  */
 void single_instance();
 
@@ -50,6 +55,13 @@ void single_instance();
  * @note Ensure that the `args` array is properly terminated with a NULL pointer.
  *       This function may invoke system calls that can fail, so error handling
  *       should be implemented as needed.
+ *
+ * @code
+ * char *cmd = which("ls");
+ * char *args[] = { cmd, "-l", "/tmp", NULL };
+ * int status = run_args(args);
+ * free(cmd);
+ * @endcode
  */
 int run_args(char *args[]);
 
@@ -62,6 +74,14 @@ int run_args(char *args[]);
  * @param args NULL terminated argument array.
  *
  * @return int Exit status of the child process.
+ *
+ * @code
+ * char *cmd[] = { "ldconfig", NULL };
+ * int status = run_args_silent(cmd);
+ * if (status != 0) {
+ *     warning("ldconfig exited with %d\n", status);
+ * }
+ * @endcode
  */
 int run_args_silent(char *args[]);
 

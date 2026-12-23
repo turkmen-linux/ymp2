@@ -132,6 +132,16 @@ All options of the form `--name=value` are stored as ymp variables. See
 - [docs/libymp.md](docs/libymp.md) — using libymp from C
 - [docs/plugin.md](docs/plugin.md) — developing plugins
 
+Generated Doxygen HTML documentation for the public headers and Markdown
+guides is published to GitHub Pages by the `Documentation` workflow
+(`.github/workflows/docs.yml`) on pushes to `master`/`main` and can also be
+triggered manually. Locally, build it with:
+
+```shell
+meson setup build -Ddocs=true
+ninja -C build docs/doxygen.stamp
+```
+
 ## License
 
 See [LICENSE.md](LICENSE.md).

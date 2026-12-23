@@ -84,6 +84,11 @@ invisible void set_value(const char* name, const char* value);
  * @param variables Pointer to the `VariableManager` instance.
  * @param name The name of the variable to set.
  * @param value The value to assign to the variable.
+ *
+ * @code
+ * variable_set_value_read_only(vm, "VERSION", "2.0.0");
+ * // Later attempts to change "VERSION" are ignored.
+ * @endcode
  */
 void variable_set_value_read_only(VariableManager* variables, const char* name, const char* value);
 /** @cond **/
@@ -122,6 +127,14 @@ invisible char* get_value(const char* name);
  * @param variables Pointer to the `VariableManager` instance.
  * @return A pointer of variable name list.
  *
+ * @code
+ * char **names = variable_get_names(vm);
+ * for (size_t i = 0; names && names[i]; i++) {
+ *     printf("%s = %s\n", names[i], variable_get_value(vm, names[i]));
+ *     free(names[i]);
+ * }
+ * free(names);
+ * @endcode
  */
 char** variable_get_names(VariableManager* variables);
 

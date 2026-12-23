@@ -561,18 +561,18 @@ visible bool package_extract(Package *pkg) {
     }
     free(files);  // Free the list of files
 
-// Rename and move the metadata, files, and links to their respective directories
+    // Rename and move the metadata, files, and links to their respective directories
     // Track all three moves so a partial install is reported as a failure.
     bool moved_ok = true;
-#define rename_free(A, B)             \
-    {                                 \
-        char *a = A;                  \
-        char *b = B;                  \
-        if (!move_file(a, b)) {       \
-            moved_ok = false;         \
-        }                             \
-        free(a);                      \
-        free(b);                      \
+#define rename_free(A, B)       \
+    {                           \
+        char *a = A;            \
+        char *b = B;            \
+        if (!move_file(a, b)) { \
+            moved_ok = false;   \
+        }                       \
+        free(a);                \
+        free(b);                \
     }
     rename_free(build_string("%s/metadata.yaml", tmpdir), build_string("%s/../metadata/%s.yaml", rootfs, pkg->name));
     rename_free(build_string("%s/files", tmpdir), build_string("%s/../files/%s", rootfs, pkg->name));

@@ -95,13 +95,27 @@ first argument, and `ympsh` with no arguments starts the interactive shell.
 ## Generating API Documentation
 
 When Doxygen is available and Meson is configured with `-Ddocs=true`, the
-`doxygen` target generates HTML and man pages from `include/` and `docs/`
-into the build directory:
+`doxygen` target generates HTML and man pages from the Markdown guides in
+`docs/` and the public headers in `include/` into the build directory:
 
 ```shell
 meson setup build -Ddocs=true
-ninja -C build
+ninja -C build docs/doxygen.stamp
 ```
+
+The HTML output is written to `build/docs/html/` (with `index.html` as the
+main page).
+
+### Automated GitHub Pages deployment
+
+The `.github/workflows/docs.yml` workflow installs Doxygen and Graphviz,
+builds the documentation with Meson and deploys `build/docs/html/` to GitHub
+Pages automatically on pushes to `master`/`main` that touch documentation or
+public headers. It can also be run manually from the GitHub Actions tab
+(`workflow_dispatch`).
+
+For GitHub Pages to accept deployments, enable **Settings → Pages → Build
+and deployment → Source: GitHub Actions** in the repository settings.
 
 See the Meson options in the top-level [Readme.md](../Readme.md) for
 library, plugin, translation and example build options.

@@ -34,7 +34,17 @@ typedef struct {
  * 
  * @return A pointer to the value string associated with the given name, or NULL if not found.
  *
- * @note The returned string is managed by the `ympbuild` structure. The caller should not free it.
+ * @note The returned string is newly allocated and must be freed by the caller.
+ *
+ * @code
+ * ympbuild ymp = { .ctx = readfile("ympbuild") };
+ * if (ymp.ctx) {
+ *     char *name = ympbuild_get_value(&ymp, "name");
+ *     printf("package: %s\n", name ? name : "(unset)");
+ *     free(name);
+ *     free(ymp.ctx);
+ * }
+ * @endcode
  */
 char* ympbuild_get_value(ympbuild* ymp, const char* name);
 
@@ -53,6 +63,17 @@ char* ympbuild_get_value(ympbuild* ymp, const char* name);
  *         or NULL if not found or if memory allocation fails.
  *
  * @note The caller is responsible for freeing the memory allocated for the array and its contents.
+ *
+ * @code
+ * ympbuild ymp = { .ctx = readfile("ympbuild") };
+ * char **deps = ympbuild_get_array(&ymp, "depends");
+ * for (size_t i = 0; deps && deps[i]; i++) {
+ *     printf("dependency: %s\n", deps[i]);
+ *     free(deps[i]);
+ * }
+ * free(deps);
+ * free(ymp.ctx);
+ * @endcode
  */
 char** ympbuild_get_array(ympbuild* ymp, const char* name);
 
@@ -65,6 +86,14 @@ char** ympbuild_get_array(ympbuild* ymp, const char* name);
  * @param path The directory path containing the ympbuild file.
  * @return A dynamically allocated filename string, or NULL on failure.
  *         The caller must free the returned string.
+ *
+ * @code
+ * char *filename = ympbuild_package_filename("./my-package");
+ * if (filename) {
+ *     printf("output: %s\n", filename);
+ *     free(filename);
+ * }
+ * @endcode
  */
 char* ympbuild_package_filename(const char* path);
 
@@ -91,6 +120,12 @@ char* ympbuild_source_filename(const char* path);
  * @return true if the build was successful, false otherwise.
  *
  * @note The function may modify global or static state. Ensure that the path is valid and accessible.
+ *
+ * @code
+ * if (!build_from_path("./my-package")) {
+ *     fprintf(stderr, "build failed\n");
+ * }
+ * @endcode
  */
 bool build_from_path(const char* path);
 
@@ -129,6 +164,14 @@ char *build_binary_from_path(const char* path);
  * @param path The path to the file to be packaged.
  * @return A pointer to a dynamically allocated string containing the package,
  *         or NULL if an error occurs (e.g., if the file does not exist or cannot be processed).
+ *
+ * @code
+ * char *package_path = create_package("/tmp/build/root");
+ * if (package_path) {
+ *     printf("created archive at %s\n", package_path);
+ *     free(package_path);
+ * }
+ * @endcode
  */
 char *create_package(const char* path);
 
@@ -154,6 +197,12 @@ int ympbuild_run_function(ympbuild* ymp, const char* name);
  *
  * @param ympfile The path of ympbuild file.
  * @return  int Returns 0 on success, or an error code on failure.
+ *
+ * @code
+ * if (ympbuild_check("/path/to/package/ympbuild") != 0) {
+ *     fprintf(stderr, "ympbuild has syntax errors\n");
+ * }
+ * @endcode
  */
 int ympbuild_check(char* ympfile);
 

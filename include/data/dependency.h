@@ -43,6 +43,15 @@ Package** resolve_dependency(char* name);
  * @param name The group name including the '@' prefix.
  * @return A NULL-terminated array of package name strings.
  *         The caller must free the array and its contents.
+ *
+ * @code
+ * char **packages = get_group_packages("@world");
+ * for (size_t i = 0; packages && packages[i]; i++) {
+ *     printf("%s\n", packages[i]);
+ *     free(packages[i]);
+ * }
+ * free(packages);
+ * @endcode
  */
 char** get_group_packages (const char* name);
 
@@ -55,6 +64,13 @@ char** get_group_packages (const char* name);
  * @return A NULL-terminated array of Package pointers.
  *         The returned array is valid until the next call to this function
  *         or to resolve_end().
+ *
+ * @code
+ * Package **users = resolve_reverse_dependency("openssl");
+ * for (size_t i = 0; users && users[i]; i++) {
+ *     printf("%s depends on openssl\n", users[i]->name);
+ * }
+ * @endcode
  */
 Package** resolve_reverse_dependency(char* name);
 
@@ -67,6 +83,19 @@ Package** resolve_reverse_dependency(char* name);
  * @param repos A NULL-terminated array of repositories to check against.
  * @return A NULL-terminated array of package names that need upgrading.
  *         The caller must free the array and its contents.
+ *
+ * @code
+ * Repository **repos = resolve_begin();
+ * if (repos) {
+ *     char **upgrades = resolve_upgrade(repos);
+ *     for (size_t i = 0; upgrades && upgrades[i]; i++) {
+ *         printf("upgrade available: %s\n", upgrades[i]);
+ *         free(upgrades[i]);
+ *     }
+ *     free(upgrades);
+ *     resolve_end(repos);
+ * }
+ * @endcode
  */
 char** resolve_upgrade(Repository** repos);
 

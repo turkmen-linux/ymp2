@@ -50,7 +50,7 @@ typedef struct {
     char* description;  /**< Operation description */
     size_t min_args;    /**< Minimum argument length **/
     char* name;         /**< Name of the operation, used for identification. */
-    Help *help;
+    Help *help;         /**< Help text and option descriptions for the operation. */
 } Operation;
 
 /**
@@ -134,6 +134,14 @@ void operation_manager_unref(OperationManager* manager);
  * @note Ensure that the `OperationManager` is properly initialized before
  *       calling this function. The operation name must be valid and
  *       registered with the manager.
+ *
+ * @code
+ * char *args[] = { "Hello from ymp", NULL };
+ * int rc = operation_main(manager, "print", args);
+ * if (rc != 0) {
+ *     fprintf(stderr, "operation failed\n");
+ * }
+ * @endcode
  */
 int operation_main(OperationManager *manager, const char* name, void* args);
 
@@ -147,6 +155,13 @@ int operation_main(OperationManager *manager, const char* name, void* args);
  * @param name The operation name or alias to look up.
  * @return The matching `Operation`, or a zero-initialized `Operation`
  *         (all fields NULL/0) if no operation matches.
+ *
+ * @code
+ * Operation op = get_operation_by_name(manager, "install");
+ * if (op.call) {
+ *     printf("install requires at least %zu arguments\n", op.min_args);
+ * }
+ * @endcode
  */
 Operation get_operation_by_name(OperationManager *manager, const char* name);
 

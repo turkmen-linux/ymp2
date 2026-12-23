@@ -21,6 +21,12 @@
  * @param package The path to the .deb package file.
  * @param target The directory where the package contents are extracted.
  * @return true if the package was successfully extracted, false otherwise.
+ *
+ * @code
+ * if (!deb_extract("/tmp/example_1.0_amd64.deb", "/tmp/example-root")) {
+ *     fprintf(stderr, "extract failed\n");
+ * }
+ * @endcode
  */
 bool deb_extract(const char *package, const char *target);
 
@@ -34,6 +40,12 @@ bool deb_extract(const char *package, const char *target);
  * @param path The Debian package directory containing a DEBIAN directory.
  * @param output The directory where the .deb file is written.
  * @return true on success, false otherwise.
+ *
+ * @code
+ * if (!deb_create("/tmp/example-root", "/tmp/out")) {
+ *     fprintf(stderr, "failed to create .deb\n");
+ * }
+ * @endcode
  */
 bool deb_create(const char *path, const char *output);
 
@@ -65,6 +77,12 @@ bool debian_update_catalog(void);
  * @param fname Dependency string, for example "libc6 (>= 2.34)".
  * @return A newly allocated source package name, or an empty string if
  *         it cannot be found. The caller must free the returned string.
+ *
+ * @code
+ * char *source = find_debian_pkgname_from_catalog("libc6 (>= 2.34)");
+ * printf("source package: %s\n", source);
+ * free(source);
+ * @endcode
  */
 char *find_debian_pkgname_from_catalog(const char *fname);
 
@@ -76,6 +94,12 @@ char *find_debian_pkgname_from_catalog(const char *fname);
  *
  * @param file The path to the .deb package file.
  * @return true on success, false otherwise.
+ *
+ * @code
+ * if (debian_convert("/tmp/example.deb")) {
+ *     printf("converted to example.ymp\n");
+ * }
+ * @endcode
  */
 bool debian_convert(const char *file);
 
@@ -85,6 +109,14 @@ bool debian_convert(const char *file);
  * @param file The path to the .deb package file.
  * @return A newly allocated path to the created .ymp package, or NULL on
  *         failure. The caller must free the returned string.
+ *
+ * @code
+ * char *ypkg = debian_convert_package("/tmp/example.deb");
+ * if (ypkg) {
+ *     printf("created %s\n", ypkg);
+ *     free(ypkg);
+ * }
+ * @endcode
  */
 char *debian_convert_package(const char *file);
 

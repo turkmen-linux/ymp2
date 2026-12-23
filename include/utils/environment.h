@@ -40,6 +40,14 @@ void clear_env();
  *
  * @note It is important to call `save_env()` before this function
  *       to ensure that there is a valid state to restore from.
+ *
+ * @code
+ * save_env();
+ * clear_env();
+ * setenv("PATH", "/usr/bin:/bin", 1);
+ * // run a child process with the restricted environment
+ * restore_env();
+ * @endcode
  */
 void restore_env();
 

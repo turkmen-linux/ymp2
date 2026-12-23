@@ -17,14 +17,14 @@
  * @brief Holds the sandbox configuration.
  */
 typedef struct {
-    int flags;          /* unshare flags */
-    char *hostname;     /* hostname inside the sandbox */
-    char *rootfs;       /* temporary root filesystem path */
-    uid_t uid;          /* host uid mapped to root */
-    gid_t gid;          /* host gid mapped to root */
-    array *binds;       /* registered mounts as "src target" strings */
-    array *ro_binds;    /* registered read-only bind mounts */
-    bool network;       /* share the host network */
+    int flags;          /**< Namespace unshare flags. */
+    char *hostname;     /**< Hostname inside the sandbox. */
+    char *rootfs;       /**< Temporary root filesystem path. */
+    uid_t uid;          /**< Host uid mapped to root inside the sandbox. */
+    gid_t gid;          /**< Host gid mapped to root inside the sandbox. */
+    array *binds;       /**< Registered mounts as "src target" strings. */
+    array *ro_binds;    /**< Registered read-only bind mounts. */
+    bool network;       /**< Whether to share the host network. */
 } sandbox_handle_t;
 
 /**
@@ -56,6 +56,20 @@ void sandbox_configure_user(sandbox_handle_t *sandbox, uid_t uid, gid_t gid);
  * @brief Applies the configuration and enters the sandbox.
  *
  * Creates the namespaces, sets the hostname and writes the id mappings.
+ *
+ * @code
+ * sandbox_handle_t *sandbox = sandbox_new();
+ * if (!sandbox) {
+ *     return 1;
+ * }
+ * sandbox_configure_hostname(sandbox, "build");
+ * sandbox_configure_bind_ro(sandbox, "/usr", "/usr");
+ * sandbox_configure_network(sandbox, false);
+ *
+ * sandbox_apply(sandbox);
+ * sandbox_unref(sandbox);
+ * execvp(argv[1], &argv[1]); // run inside the sandbox
+ * @endcode
  */
 void sandbox_apply(sandbox_handle_t *sandbox);
 

@@ -47,9 +47,28 @@ bool fetch_with_progress(const char* url, const char* path, FetchProgressCallbac
  * @param url The URL to download from.
  * @param path The local file path to save to.
  * @return true if the download succeeded, false otherwise.
+ *
+ * @code
+ * if (fetch_optional("https://repo.example/index.yaml.asc",
+ *                    "/tmp/index.yaml.asc")) {
+ *     printf("signature downloaded\n");
+ * }
+ * @endcode
  */
 bool fetch_optional(const char* url, const char* path);
+
+/**
+ * @brief Convenience macro for fetch_with_progress() without a callback.
+ * @param A URL to download from.
+ * @param B Local destination path.
+ */
 #define fetch(A, B) fetch_with_progress(A, B, NULL, NULL)
+
+/**
+ * @brief Convenience macro alias for fetch_optional().
+ * @param A URL to download from.
+ * @param B Local destination path.
+ */
 #define fetch_if_available(A, B) fetch_optional(A, B)
 
 #endif

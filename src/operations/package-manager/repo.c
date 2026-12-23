@@ -254,8 +254,7 @@ static void move_packages(const char *path) {
         }
         // Name and architecture are embedded in a destination path, so reject
         // values containing path separators or special directory entries.
-        if (c == '\0' || c == '/' || (arch &&
-            (strchr(arch, '/') != NULL || iseq(arch, ".") || iseq(arch, "..")))) {
+        if (c == '\0' || c == '/' || (arch && (strchr(arch, '/') != NULL || iseq(arch, ".") || iseq(arch, "..")))) {
             error_add(_("Invalid package name or architecture in repository index.\n"));
             free(arch);
             package_unref(pkg);
