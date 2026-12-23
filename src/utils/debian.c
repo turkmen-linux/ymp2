@@ -658,6 +658,73 @@ static array *debian_packagename_fix(array *names) {
     return result;
 }
 
+// Move Debian maintainer scripts into the payload and install a sysconf
+// dispatcher that forwards the active OPERATION phase to the matching script.
+static bool create_debian_sysconf_hook(const char *path, const char *name) {
+    if (!path || !name || name[0] == '\0' || strchr(name, '/') != NULL ||
+        strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
+        return true;
+    }
+    static const char *phases[] = { "preinst", "postinst", "prerm", "postrm", NULL };
+    bool any = false;
+    char *hook_root = build_string("%s/etc/ymp/debian/%s", path, name);
+    if (!hook_root) {
+        return false;
+    }
+    for (size_t i = 0; phases[i]; i++) {
+        char *src = build_string("%s/DEBIAN/%s", path, phases[i]);
+        if (!src) {
+            free(hook_root);
+            return false;
+        }
+        if (isfile(src)) {
+            create_dir(hook_root);
+            char *dst = build_string("%s/%s", hook_root, phases[i]);
+            if (!dst || !move_file(src, dst)) {
+                char *msg = build_string(_("Failed to install Debian hook: %s\n"), phases[i]);
+                error_add(msg);
+                free(msg);
+                free(dst);
+                free(src);
+                free(hook_root);
+                return false;
+            }
+            chmod(dst, 0755);
+            free(dst);
+            any = true;
+        }
+        free(src);
+    }
+    free(hook_root);
+    if (!any) {
+        return true;
+    }
+    char *sysconfdir = build_string("%s/etc/sysconf.d", path);
+    char *hook = sysconfdir ? build_string("%s/%s", sysconfdir, name) : NULL;
+    char *script = build_string(
+        "#!/bin/sh\n"
+        "case \"$OPERATION\" in\n"
+        "  preinst|postinst|prerm|postrm)\n"
+        "    hook=\"/etc/ymp/debian/%s/$OPERATION\"\n"
+        "    if [ -x \"$hook\" ]; then exec \"$hook\" \"$@\"; fi\n"
+        "    ;;\n"
+        "esac\n"
+        "exit 0\n", name);
+    if (!sysconfdir || !hook || !script) {
+        free(sysconfdir);
+        free(hook);
+        free(script);
+        return false;
+    }
+    create_dir(sysconfdir);
+    writefile(hook, script);
+    chmod(hook, 0755);
+    free(script);
+    free(hook);
+    free(sysconfdir);
+    return true;
+}
+
 // Convert an extracted Debian tree's DEBIAN/control file into ymp's
 // metadata.yaml format, including normalized dependency entries.
 visible bool create_debian_metadata(const char *path) {
@@ -759,6 +826,13 @@ visible bool create_debian_metadata(const char *path) {
     array_add(meta, "      - debian\n");
     array_add(meta, "      - unsafe\n");
 
+    if (!create_debian_sysconf_hook(path, name)) {
+        free(name);
+        array_unref(meta);
+        free(control);
+        free(control_path);
+        return false;
+    }
     char *metadata_path = build_string("%s/metadata.yaml", path);
     write_array_file(metadata_path, meta);
     char *debian_dir = build_string("%s/DEBIAN/", path);

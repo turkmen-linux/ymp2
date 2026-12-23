@@ -53,17 +53,30 @@ the remaining hooks.
 `install` and `remove` invoke the sysconf hooks for package lifecycle
 phases, forwarding the phase through the `OPERATION` environment variable:
 
-- `preinst` — before `install` starts.
-- `postinst` — after a successful `install` (not for `--download-only`).
-- `prerm` — before `remove` starts.
-- `postrm` — after `remove` completes.
+- `preinst` — before `install` installs packages (after repository/local
+  validation).
+- `postinst` — after a successful `install` (not for `--download-only`), and
+  after each package when `--sync-single` is used.
+- `prerm` — before `remove` removes packages.
+- `postrm` — after a successful `remove`.
+- `clean` — after `clean` clears caches and quarantine.
+
+Hook failures make the corresponding phase/operation return a non-zero
+status. Before running hooks, sysconf refreshes the dynamic linker cache with
+`ldconfig` when `/sbin/ldconfig` exists in the target root.
 
 The `preinst` and `postrm` phases run hooks that are already present in
 `${DESTDIR}/etc/sysconf.d/`; a package's own sysconf file is not available
 during those phases because it is installed/removed as part of the package.
-Passing `--ignore-sysconf` (or `--no-sysconf`) to `install` or `remove`
-skips these lifecycle hooks. When package metadata is removed, its state
-directory `${DESTDIR}${STORAGE}/sysconf/<package>` is deleted as well.
+Passing `--ignore-sysconf` (or `--no-sysconf`) to `install`, `remove` or
+`clean` skips these lifecycle hooks. When package metadata is removed, its
+state directory `${DESTDIR}${STORAGE}/sysconf/<package>` is deleted as well.
+
+When converting a Debian `.deb`, its `DEBIAN/preinst`, `DEBIAN/postinst`,
+`DEBIAN/prerm` and `DEBIAN/postrm` maintainer scripts are preserved under
+`/etc/ymp/debian/<package>/` in the converted package. A dispatcher hook at
+`/etc/sysconf.d/<package>` forwards the active `$OPERATION` phase to the
+matching script.
 
 ## Bootstrap Integration
 

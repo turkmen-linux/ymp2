@@ -229,8 +229,6 @@ static void collect_unsafe_packages(array *names) {
 
 static int remove_main(char **args) {
     int status = 0;
-    // Run package lifecycle hooks (OPERATION=prerm) before removing.
-    sysconf_run_phase("prerm", args);
     array *targets = array_new();
     if (get_bool("unsafe")) {
         collect_unsafe_packages(targets);
@@ -240,6 +238,18 @@ static int remove_main(char **args) {
     }
     size_t count = 0;
     char **names = array_get(targets, &count);
+    if (count > 0) {
+        // Run package lifecycle hooks (OPERATION=prerm) before removing.
+        int prerm_status = sysconf_run_phase("prerm", args);
+        if (prerm_status != 0) {
+            for (size_t r = 0; r < count; r++) {
+                free(names[r]);
+            }
+            free(names);
+            array_unref(targets);
+            return prerm_status;
+        }
+    }
     for (size_t r = 0; r < count; r++) {
         jobs *j = jobs_new();
         Package **pkgs = resolve_reverse_dependency(names[r]);
@@ -257,7 +267,12 @@ static int remove_main(char **args) {
         jobs_unref(j);
         resolve_end(NULL);
     }
-    sysconf_run_phase("postrm", args);
+    if (status == 0) {
+        int postrm_status = sysconf_run_phase("postrm", args);
+        if (postrm_status != 0) {
+            status = postrm_status;
+        }
+    }
     for (size_t r = 0; r < count; r++) {
         free(names[r]);
     }

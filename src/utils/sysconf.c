@@ -17,6 +17,46 @@
 #include <utils/string.h>
 #include <utils/sysconf.h>
 
+static char *sysconf_find_chroot(void) {
+    char *chroot_cmd = which("chroot");
+    if (chroot_cmd && !strchr(chroot_cmd, '/')) {
+        const char *candidates[] = { "/usr/sbin/chroot", "/sbin/chroot", "/usr/bin/chroot", NULL };
+        for (size_t c = 0; candidates[c]; c++) {
+            if (access(candidates[c], X_OK) == 0) {
+                free(chroot_cmd);
+                chroot_cmd = strdup(candidates[c]);
+                break;
+            }
+        }
+    }
+    return chroot_cmd;
+}
+
+static void sysconf_refresh_ldconfig(const char *destdir) {
+    if (!destdir) {
+        return;
+    }
+    if (strcmp(destdir, "/") == 0) {
+        if (access("/sbin/ldconfig", X_OK) == 0) {
+            char *args[] = { (char *) "/sbin/ldconfig", NULL };
+            run_args_silent(args);
+        }
+        return;
+    }
+    char *ldconfig = build_string("%s/sbin/ldconfig", destdir);
+    if (!ldconfig || access(ldconfig, X_OK) != 0) {
+        free(ldconfig);
+        return;
+    }
+    free(ldconfig);
+    char *chroot_cmd = sysconf_find_chroot();
+    if (chroot_cmd) {
+        char *args[] = { chroot_cmd, (char *) destdir, (char *) "/sbin/ldconfig", NULL };
+        run_args_silent(args);
+        free(chroot_cmd);
+    }
+}
+
 // Run executable hook scripts from <DESTDIR>/etc/sysconf.d either directly
 // (when DESTDIR is "/") or chrooted into the target root. Hooks run in a
 // forked child with a clean environment so parent state stays untouched.
@@ -27,6 +67,7 @@ visible int sysconf_run(char **args) {
         return 0;
     }
     const char *destdir = get_value("DESTDIR");
+    sysconf_refresh_ldconfig(destdir);
     char *sysconfdir = build_string("%s/etc/sysconf.d/", destdir);
     // Collect regular hook files (ignoring hidden entries) and create their
     // per-hook state directories.
@@ -67,17 +108,7 @@ visible int sysconf_run(char **args) {
         setenv("OPERATION", get_value("OPERATION"), 1);
         // Resolve chroot to an absolute binary when targeting another rootfs.
         bool in_chroot = strcmp(destdir, "/") != 0;
-        char *chroot_cmd = in_chroot ? which("chroot") : NULL;
-        if (chroot_cmd && !strchr(chroot_cmd, '/')) {
-            const char *candidates[] = { "/usr/sbin/chroot", "/sbin/chroot", "/usr/bin/chroot", NULL };
-            for (size_t c = 0; candidates[c]; c++) {
-                if (access(candidates[c], X_OK) == 0) {
-                    free(chroot_cmd);
-                    chroot_cmd = strdup(candidates[c]);
-                    break;
-                }
-            }
-        }
+        char *chroot_cmd = in_chroot ? sysconf_find_chroot() : NULL;
         char *trigger = build_string("/etc/sysconf.d/");
         int fail_status = 0;
         for (size_t i = 0; hook_names && hook_names[i]; i++) {
@@ -133,5 +164,10 @@ visible int sysconf_run_phase(const char *phase, char **args) {
     int status = sysconf_run(args);
     set_value("OPERATION", saved ? saved : "");
     free(saved);
+    if (status != 0) {
+        char *msg = build_string(_("Failed to run sysconf phase: %s\n"), phase);
+        error_add(msg);
+        free(msg);
+    }
     return status;
 }

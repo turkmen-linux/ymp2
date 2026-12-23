@@ -126,7 +126,7 @@ Commonly used variables include:
 | `sync-single` | `install` | Install packages one at a time and validate quarantine per package |
 | `ignore-dependency`, `ignore-satisfied`, `reinstall` | `install`, `build` | Dependency and install behavior controls |
 | `download-only`, `ignore-quarantine` | `install` | Skip installation or quarantine validation |
-| `no-sysconf`, `ignore-sysconf` | `sysconf`, `bootstrap`, `install`, `remove` | Skip sysconf hook execution |
+| `no-sysconf`, `ignore-sysconf` | `sysconf`, `bootstrap`, `install`, `remove`, `clean` | Skip sysconf hook execution |
 | `no-sandbox` | build | Disable the sandbox used while running ympbuild functions |
 | `no-source`, `no-binary`, `no-build`, `no-package` | `build` | Skip build stages |
 | `ignore-gpg` | `repo`, `verify_file` | Skip repository signature verification |

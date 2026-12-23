@@ -69,6 +69,10 @@ static int install_cb(Package *p, int num) {
             error_add(_("Quarantine validation failed.\n"));
             return 1;
         }
+        int phase_status = sysconf_run_phase("postinst", NULL);
+        if (phase_status != 0) {
+            return phase_status;
+        }
         return 0;
     }
     pthread_mutex_unlock(&install_lock);
@@ -148,9 +152,6 @@ static int install_main(char **args) {
         return 1;
     }
 
-    // Run package lifecycle hooks (OPERATION=preinst) before installing.
-    sysconf_run_phase("preinst", args);
-
     // Only load repositories when a package name, upgrade or empty request
     // needs them. Installing local package files alone must work without a
     // configured repository and without recording an empty-repository error.
@@ -181,6 +182,16 @@ static int install_main(char **args) {
         jobs_unref(install_jobs);
         error_add(_("Failed to allocate installation jobs.\n"));
         return 1;
+    }
+    // Run package lifecycle hooks (OPERATION=preinst) before installing.
+    int preinst_status = sysconf_run_phase("preinst", args);
+    if (preinst_status != 0) {
+        array_unref(scheduled);
+        scheduled = NULL;
+        resolve_end(repos);
+        jobs_unref(download_jobs);
+        jobs_unref(install_jobs);
+        return preinst_status;
     }
     // single thread install if sync single or source package installation
     if (get_bool("sync-single") || !get_bool("no-emerge")) {
@@ -248,7 +259,10 @@ static int install_main(char **args) {
         }
     }
     if (status == 0 && !get_bool("download-only")) {
-        sysconf_run_phase("postinst", args);
+        int postinst_status = sysconf_run_phase("postinst", args);
+        if (postinst_status != 0) {
+            status = postinst_status;
+        }
     }
 
 install_main_free:

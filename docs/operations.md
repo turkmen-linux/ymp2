@@ -71,6 +71,7 @@ Options:
 - `--destdir=DIR` — target root filesystem (required, not `/`).
 - `--no-emerge` — use binary packages.
 - `--no-sysconf` — skip sysconf hook execution.
+- `--ignore-sysconf` — alias for `--no-sysconf`.
 
 ### `build`
 
@@ -117,7 +118,9 @@ See [ympbuild.md](ympbuild.md) for the ympbuild format.
 ### `clean`
 
 Removes the package cache, repository index cache, build directory and
-resets the quarantine directories. It takes no arguments.
+resets the quarantine directories. It then runs sysconf hooks with
+`OPERATION=clean` unless `--ignore-sysconf` (or `--no-sysconf`) is set. It
+takes no arguments.
 
 ### `info`
 
@@ -190,14 +193,16 @@ Manages imported repository signing keys stored under
 
 ```shell
 ymp-cli key --add --name main repository-key.asc
+ymp-cli key --add --name main https://example.org/repository-key.asc
 ymp-cli key --remove main
 ymp-cli key --list
 ```
 
 Options:
 
-- `--add` — import an ASCII-armored `.asc` key (requires `--name` and a
-  key file argument).
+- `--add` — import an ASCII-armored `.asc` key from a local file or an
+  `http://`, `https://` or `file://` URL (requires `--name` and a key
+  argument). URLs are downloaded to a temporary file under `${DESTDIR}/tmp`.
 - `--remove` — remove keys by name (one or more arguments).
 - `--list` — print key names.
 - `--name=NAME` — key name used by `--add`.

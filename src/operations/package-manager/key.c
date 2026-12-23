@@ -2,35 +2,93 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/variable.h>
 #include <core/ymp.h>
 #include <utils/color.h>
 #include <utils/error.h>
+#include <utils/fetcher.h>
 #include <utils/file.h>
 #include <utils/gpg.h>
 #include <utils/process.h>
 #include <utils/string.h>
 
-// Import an armored ASCII key file and store it under the requested name.
+// Import an armored ASCII key file or URL and store it under the requested
+// name.
 static int key_add(char **args) {
     char *name = get_value("name");
     if (strlen(name) == 0) {
         error_add(_("Key name is not defined.\n"));
         return 1;
     }
-    if (!args || !args[0] || !isfile(args[0]) || !endswith(args[0], ".asc")) {
-        char *msg = build_string(_("Invalid key file: %s\n"), (args && args[0]) ? args[0] : "");
+    if (!args || !args[0]) {
+        error_add(_("Invalid key file: \n"));
+        return 1;
+    }
+    const char *source = args[0];
+    const char *key_path = source;
+    char *downloaded = NULL;
+    bool is_url = startswith(source, "http://") ||
+                  startswith(source, "https://") ||
+                  startswith(source, "file://");
+    if (is_url) {
+        char *tmpdir = build_string("%s/tmp", get_value("DESTDIR"));
+        create_dir(tmpdir);
+        char *template = build_string("%s/ymp-key-XXXXXX", tmpdir);
+        int fd = template ? mkstemp(template) : -1;
+        if (fd < 0) {
+            char *msg = build_string(_("Failed to create temporary key file for: %s\n"), source);
+            error_add(msg);
+            free(msg);
+            free(template);
+            free(tmpdir);
+            return 1;
+        }
+        close(fd);
+        downloaded = build_string("%s.asc", template);
+        if (!downloaded || rename(template, downloaded) != 0) {
+            free(downloaded);
+            unlink(template);
+            char *msg = build_string(_("Failed to create temporary key file for: %s\n"), source);
+            error_add(msg);
+            free(msg);
+            free(template);
+            free(tmpdir);
+            return 1;
+        }
+        free(template);
+        bool fetched = fetch((char *) source, downloaded);
+        free(tmpdir);
+        if (!fetched) {
+            char *msg = build_string(_("Failed to download key: %s\n"), source);
+            error_add(msg);
+            free(msg);
+            unlink(downloaded);
+            free(downloaded);
+            return 1;
+        }
+        key_path = downloaded;
+    } else if (!isfile(source) || !endswith(source, ".asc")) {
+        char *msg = build_string(_("Invalid key file: %s\n"), source);
         error_add(msg);
         free(msg);
         return 1;
     }
-    if (!gpg_add_key(args[0], name)) {
-        char *msg = build_string(_("Failed to add key: %s\n"), args[0]);
+    if (!gpg_add_key(key_path, name)) {
+        char *msg = build_string(_("Failed to add key: %s\n"), source);
         error_add(msg);
         free(msg);
+        if (downloaded) {
+            unlink(downloaded);
+            free(downloaded);
+        }
         return 1;
+    }
+    if (downloaded) {
+        unlink(downloaded);
+        free(downloaded);
     }
     return 0;
 }
@@ -93,7 +151,7 @@ void key_init(OperationManager *manager) {
     op.description = _("Ymp key manager");
     op.min_args = 0;
     op.help = help_new();
-    help_add_parameter(op.help, "--add", _("Add a key into ymp keyring db"));
+    help_add_parameter(op.help, "--add", _("Add a key file or URL into ymp keyring db"));
     help_add_parameter(op.help, "--remove", _("Remove a key from ymp keyring db"));
     help_add_parameter(op.help, "--list", _("List keys in ymp keyring db"));
     help_add_parameter(op.help, "--name", _("Name for new key"));
