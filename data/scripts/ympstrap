@@ -18,8 +18,9 @@ fi
 shift
 output=$(realpath $output)
 basepkgs=(busybox base-files glibc)
-ympdep=(acl attr bzip2 ca-certificates curl libarchive libnghttp2 libpsl libssh
-        libxml2 lz4 lzo ncurses openssl readline xz-utils ymp zlib bash gnupg
+ympdep=(acl attr bzip2 ca-certificates curl libarchive libidn2 libnghttp2
+        libpsl libssh libunistring libxml2 lz4 lzo ncurses openssl readline
+        xz-utils ymp zlib bash gnupg
 )
 arch=$(uname -m)
 function get_uri(){
