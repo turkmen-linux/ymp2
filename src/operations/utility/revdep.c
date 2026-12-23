@@ -1,8 +1,14 @@
 #include <config.h>
+#include <elf.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <core/logger.h>
 #include <core/ymp.h>
@@ -119,7 +125,250 @@ static bool lib_installed(const char *lib) {
                    sizeof(char *), lib_compare) != NULL;
 }
 
-// Parse readelf -d output and return unique DT_NEEDED library names.
+// Return true when [offset, offset + size) lies within a file of total bytes.
+static bool elf_range_valid(size_t total, uint64_t offset, uint64_t size) {
+    return offset <= total && size <= (uint64_t) total - offset;
+}
+
+// Read a whole ELF file into memory for bounded parsing.
+static unsigned char *elf_read_file(const char *path, size_t *size_out) {
+    if (!path || !size_out) {
+        return NULL;
+    }
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return NULL;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        close(fd);
+        return NULL;
+    }
+    size_t total = (size_t) st.st_size;
+    unsigned char *buf = malloc(total);
+    if (!buf) {
+        close(fd);
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < total) {
+        ssize_t n = read(fd, buf + got, total - got);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        got += (size_t) n;
+    }
+    close(fd);
+    if (got != total) {
+        free(buf);
+        return NULL;
+    }
+    *size_out = total;
+    return buf;
+}
+
+static void elf_add_needed(array *result, const char *name) {
+    if (name && name[0] != '\0' && !array_has(result, name)) {
+        array_add(result, name);
+    }
+}
+
+// Collect unique DT_NEEDED names from a 64-bit ELF image without external tools.
+static void elf64_collect_needed(const unsigned char *buf, size_t total, array *result) {
+    if (total < sizeof(Elf64_Ehdr)) {
+        return;
+    }
+    Elf64_Ehdr eh;
+    memcpy(&eh, buf, sizeof(eh));
+    if (eh.e_phentsize < sizeof(Elf64_Phdr) || eh.e_phnum == 0) {
+        return;
+    }
+    uint64_t ph_bytes = (uint64_t) eh.e_phnum * eh.e_phentsize;
+    if (!elf_range_valid(total, eh.e_phoff, ph_bytes)) {
+        return;
+    }
+    Elf64_Off dyn_off = 0;
+    uint64_t dyn_size = 0;
+    bool has_dynamic = false;
+    for (size_t i = 0; i < eh.e_phnum; i++) {
+        uint64_t off = eh.e_phoff + (uint64_t) i * eh.e_phentsize;
+        Elf64_Phdr ph;
+        if (!elf_range_valid(total, off, sizeof(ph))) {
+            return;
+        }
+        memcpy(&ph, buf + off, sizeof(ph));
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn_off = ph.p_offset;
+            dyn_size = ph.p_filesz;
+            has_dynamic = true;
+            break;
+        }
+    }
+    if (!has_dynamic || dyn_size < sizeof(Elf64_Dyn) ||
+        !elf_range_valid(total, dyn_off, dyn_size)) {
+        return;
+    }
+    size_t dyn_count = (size_t) (dyn_size / sizeof(Elf64_Dyn));
+    uint64_t strtab_vaddr = 0;
+    uint64_t strsz = 0;
+    bool has_strtab = false;
+    for (size_t i = 0; i < dyn_count; i++) {
+        Elf64_Dyn dyn;
+        memcpy(&dyn, buf + dyn_off + i * sizeof(dyn), sizeof(dyn));
+        if (dyn.d_tag == DT_NULL) {
+            break;
+        }
+        if (dyn.d_tag == DT_STRTAB) {
+            strtab_vaddr = dyn.d_un.d_ptr;
+            has_strtab = true;
+        } else if (dyn.d_tag == DT_STRSZ) {
+            strsz = dyn.d_un.d_val;
+        }
+    }
+    if (!has_strtab) {
+        return;
+    }
+    uint64_t strtab_off = 0;
+    bool mapped = false;
+    for (size_t i = 0; i < eh.e_phnum; i++) {
+        uint64_t off = eh.e_phoff + (uint64_t) i * eh.e_phentsize;
+        Elf64_Phdr ph;
+        if (!elf_range_valid(total, off, sizeof(ph))) {
+            break;
+        }
+        memcpy(&ph, buf + off, sizeof(ph));
+        if (ph.p_type == PT_LOAD && strtab_vaddr >= ph.p_vaddr &&
+            strtab_vaddr - ph.p_vaddr < ph.p_filesz &&
+            elf_range_valid(total, ph.p_offset, ph.p_filesz)) {
+            strtab_off = ph.p_offset + (strtab_vaddr - ph.p_vaddr);
+            mapped = true;
+            break;
+        }
+    }
+    if (!mapped || strtab_off >= total) {
+        return;
+    }
+    size_t max_str = total - (size_t) strtab_off;
+    if (strsz > 0 && strsz < max_str) {
+        max_str = (size_t) strsz;
+    }
+    for (size_t i = 0; i < dyn_count; i++) {
+        Elf64_Dyn dyn;
+        memcpy(&dyn, buf + dyn_off + i * sizeof(dyn), sizeof(dyn));
+        if (dyn.d_tag == DT_NULL) {
+            break;
+        }
+        if (dyn.d_tag != DT_NEEDED || dyn.d_un.d_val >= max_str) {
+            continue;
+        }
+        const char *name = (const char *) (buf + strtab_off + dyn.d_un.d_val);
+        size_t available = max_str - (size_t) dyn.d_un.d_val;
+        if (memchr(name, '\0', available)) {
+            elf_add_needed(result, name);
+        }
+    }
+}
+
+// Collect unique DT_NEEDED names from a 32-bit ELF image without external tools.
+static void elf32_collect_needed(const unsigned char *buf, size_t total, array *result) {
+    if (total < sizeof(Elf32_Ehdr)) {
+        return;
+    }
+    Elf32_Ehdr eh;
+    memcpy(&eh, buf, sizeof(eh));
+    if (eh.e_phentsize < sizeof(Elf32_Phdr) || eh.e_phnum == 0) {
+        return;
+    }
+    uint64_t ph_bytes = (uint64_t) eh.e_phnum * eh.e_phentsize;
+    if (!elf_range_valid(total, eh.e_phoff, ph_bytes)) {
+        return;
+    }
+    Elf32_Off dyn_off = 0;
+    uint64_t dyn_size = 0;
+    bool has_dynamic = false;
+    for (size_t i = 0; i < eh.e_phnum; i++) {
+        uint64_t off = (uint64_t) eh.e_phoff + (uint64_t) i * eh.e_phentsize;
+        Elf32_Phdr ph;
+        if (!elf_range_valid(total, off, sizeof(ph))) {
+            return;
+        }
+        memcpy(&ph, buf + off, sizeof(ph));
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn_off = ph.p_offset;
+            dyn_size = ph.p_filesz;
+            has_dynamic = true;
+            break;
+        }
+    }
+    if (!has_dynamic || dyn_size < sizeof(Elf32_Dyn) ||
+        !elf_range_valid(total, dyn_off, dyn_size)) {
+        return;
+    }
+    size_t dyn_count = (size_t) (dyn_size / sizeof(Elf32_Dyn));
+    uint32_t strtab_vaddr = 0;
+    uint32_t strsz = 0;
+    bool has_strtab = false;
+    for (size_t i = 0; i < dyn_count; i++) {
+        Elf32_Dyn dyn;
+        memcpy(&dyn, buf + dyn_off + i * sizeof(dyn), sizeof(dyn));
+        if (dyn.d_tag == DT_NULL) {
+            break;
+        }
+        if (dyn.d_tag == DT_STRTAB) {
+            strtab_vaddr = dyn.d_un.d_ptr;
+            has_strtab = true;
+        } else if (dyn.d_tag == DT_STRSZ) {
+            strsz = dyn.d_un.d_val;
+        }
+    }
+    if (!has_strtab) {
+        return;
+    }
+    uint64_t strtab_off = 0;
+    bool mapped = false;
+    for (size_t i = 0; i < eh.e_phnum; i++) {
+        uint64_t off = (uint64_t) eh.e_phoff + (uint64_t) i * eh.e_phentsize;
+        Elf32_Phdr ph;
+        if (!elf_range_valid(total, off, sizeof(ph))) {
+            break;
+        }
+        memcpy(&ph, buf + off, sizeof(ph));
+        if (ph.p_type == PT_LOAD && strtab_vaddr >= ph.p_vaddr &&
+            strtab_vaddr - ph.p_vaddr < ph.p_filesz &&
+            elf_range_valid(total, ph.p_offset, ph.p_filesz)) {
+            strtab_off = (uint64_t) ph.p_offset + (strtab_vaddr - ph.p_vaddr);
+            mapped = true;
+            break;
+        }
+    }
+    if (!mapped || strtab_off >= total) {
+        return;
+    }
+    size_t max_str = total - (size_t) strtab_off;
+    if (strsz > 0 && strsz < max_str) {
+        max_str = (size_t) strsz;
+    }
+    for (size_t i = 0; i < dyn_count; i++) {
+        Elf32_Dyn dyn;
+        memcpy(&dyn, buf + dyn_off + i * sizeof(dyn), sizeof(dyn));
+        if (dyn.d_tag == DT_NULL) {
+            break;
+        }
+        if (dyn.d_tag != DT_NEEDED || dyn.d_un.d_val >= max_str) {
+            continue;
+        }
+        const char *name = (const char *) (buf + strtab_off + dyn.d_un.d_val);
+        size_t available = max_str - (size_t) dyn.d_un.d_val;
+        if (memchr(name, '\0', available)) {
+            elf_add_needed(result, name);
+        }
+    }
+}
+
+// Parse an ELF file and return its unique DT_NEEDED library names.
 static char **collect_needed_libs(const char *file) {
     array *result = array_new();
     if (!result || !file || !is_elf(file)) {
@@ -128,28 +377,18 @@ static char **collect_needed_libs(const char *file) {
         }
         return calloc(1, sizeof(char *));
     }
-    char *cmd[] = { (char *) "readelf", (char *) "-d", (char *) file, NULL };
-    char *output = getoutput_unshare(cmd, 0);
-    if (output) {
-        char **lines = split(output, "\n");
-        for (size_t i = 0; lines && lines[i]; i++) {
-            if (!strstr(lines[i], "NEEDED")) {
-                free(lines[i]);
-                continue;
-            }
-            char *open = strchr(lines[i], '[');
-            char *close = open ? strchr(open, ']') : NULL;
-            if (open && close) {
-                *close = '\0';
-                if (!array_has(result, open + 1)) {
-                    array_add(result, open + 1);
-                }
-            }
-            free(lines[i]);
+    size_t total = 0;
+    unsigned char *buf = elf_read_file(file, &total);
+    if (buf && total >= EI_NIDENT &&
+        buf[EI_DATA] == ELFDATA2LSB &&
+        buf[EI_VERSION] == EV_CURRENT) {
+        if (buf[EI_CLASS] == ELFCLASS64) {
+            elf64_collect_needed(buf, total, result);
+        } else if (buf[EI_CLASS] == ELFCLASS32) {
+            elf32_collect_needed(buf, total, result);
         }
-        free(lines);
-        free(output);
     }
+    free(buf);
     char **ret = array_get(result, NULL);
     array_unref(result);
     return ret ? ret : calloc(1, sizeof(char *));
@@ -162,12 +401,16 @@ static char *resolve_library_path(const char *name) {
         return NULL;
     }
     if (ldcache == NULL) {
-        char *cmd1[] = { (char *) "ldconfig", (char *) "-p", NULL };
-        ldcache = getoutput_unshare(cmd1, 0);
+        char *cmd1[] = { (char *) "/sbin/ldconfig", (char *) "-p", NULL };
+        if (access("/sbin/ldconfig", X_OK) == 0) {
+            ldcache = getoutput_unshare(cmd1, 0);
+        }
         if (!ldcache || ldcache[0] == '\0') {
             free(ldcache);
-            char *cmd2[] = { (char *) "/sbin/ldconfig", (char *) "-p", NULL };
+            char *ldconfig = which("ldconfig");
+            char *cmd2[] = { ldconfig, (char *) "-p", NULL };
             ldcache = getoutput_unshare(cmd2, 0);
+            free(ldconfig);
         }
     }
     if (ldcache) {
@@ -286,38 +529,19 @@ static int detect_dep_main(char **args) {
 // library not present in the installed_libs index. Warnings are serialized.
 static int readelf_callback(void *args) {
     char *file = (char *) args;
-    const char *cmd[] = { "readelf", "-d", file, NULL };
-    char *output = getoutput_unshare((char **) cmd, 0);
-    if (output == NULL) {
-        return 0;
-    }
     array *missing = NULL;
-    char **lines = split(output, "\n");
-    for (size_t i = 0; lines[i]; i++) {
-        if (strstr(lines[i], "NEEDED")) {
-            size_t cur = 0;
-            bool found = false;
-            for (size_t j = 0; lines[i][j]; j++) {
-                if (lines[i][j] == '[') {
-                    cur = j + 1;
-                    found = true;
-                } else if (lines[i][j] == ']') {
-                    lines[i][j] = '\0';
-                    break;
-                }
+    char **needed = collect_needed_libs(file);
+    for (size_t i = 0; needed && needed[i]; i++) {
+        if (!lib_installed(needed[i])) {
+            if (missing == NULL) {
+                missing = array_new();
             }
-            if (found && !lib_installed(lines[i] + cur)) {
-                if (missing == NULL) {
-                    missing = array_new();
-                }
-                array_add(missing, lines[i] + cur);
-            }
+            array_add(missing, needed[i]);
         }
-        free(lines[i]);
+        free(needed[i]);
     }
+    free(needed);
     info(_("Checking file: %s\n"), file);
-    free(output);
-    free(lines);
     if (missing != NULL) {
         pthread_mutex_lock(&revdep_lock);
         size_t len;
