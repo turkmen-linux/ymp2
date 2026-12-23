@@ -175,9 +175,9 @@ visible char *getoutput_unshare(char *argv[], int flags) {
         dup2(pipefd[1], STDOUT_FILENO);
         close(pipefd[1]);  // Close the original write end
 
-        // unshare flags
+        // unshare flags; fail the command if namespace isolation fails.
         if (!nosandbox && flags != 0 && unshare(flags) < 0) {
-            exit(EXIT_FAILURE);
+            _exit(EXIT_FAILURE);
         }
         // Execute the command
         execvp(argv[0], argv);

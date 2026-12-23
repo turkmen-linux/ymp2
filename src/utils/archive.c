@@ -224,6 +224,34 @@ static bool archive_symlink_target_is_safe(const char *entry_path, const char *t
     return true;
 }
 
+// Check whether a path is inside a binary directory such as bin, sbin or
+// libexec at any directory level in the archive.
+static bool archive_path_is_bindir(const char *path) {
+    if (!path) {
+        return false;
+    }
+    const char *p = path;
+    while (*p) {
+        while (*p == '/') {
+            p++;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        // Only directory components count, not the final file name.
+        if (*p == '/') {
+            size_t len = (size_t) (p - start);
+            if ((len == 3 && strncmp(start, "bin", 3) == 0) ||
+                (len == 4 && strncmp(start, "sbin", 4) == 0) ||
+                (len == 7 && strncmp(start, "libexec", 7) == 0)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // Check each existing parent component of rel for symlinks so extraction does
 // not follow a previously created link to a location outside root.
 static bool archive_parent_has_symlink(const char *root, const char *rel) {
@@ -359,8 +387,10 @@ static void archive_extract_fn(Archive *data, const char *path, bool all) {
             fclose(file);
             if (data->preserve_perm) {
                 chmod(target_file, perm);
+            } else if (archive_path_is_bindir(entry_path)) {
+                chmod(target_file, 0744);
             } else {
-                chmod(target_file, 0755);
+                chmod(target_file, 0644);
             }
             free(target_file);
         } else {
