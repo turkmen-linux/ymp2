@@ -239,28 +239,119 @@ static bool archive_symlink_target_is_safe(const char *entry_path, const char *t
     return true;
 }
 
-// Check each existing parent component of rel for symlinks so extraction does
-// not follow a previously created link to a location outside root.
-static bool archive_parent_has_symlink(const char *root, const char *rel) {
-    char *full = build_string("%s/%s", root, rel);
-    if (!full) {
+// Return true if an absolute path stays inside the extraction root.
+static bool archive_path_within_root(const char *root_real, const char *path) {
+    size_t root_len = strlen(root_real);
+    if (strncmp(path, root_real, root_len) != 0) {
+        return false;
+    }
+    if (root_len > 0 && root_real[root_len - 1] == '/') {
         return true;
     }
-    size_t root_len = strlen(root);
-    bool found = false;
-    for (char *p = full + root_len + 1; *p; p++) {
-        if (*p == '/') {
-            *p = '\0';
-            struct stat st;
-            if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) {
-                found = true;
-                break;
+    return path[root_len] == '\0' || path[root_len] == '/';
+}
+
+// Check that a relative symlink target from link_rel cannot climb above root.
+static bool archive_relative_target_safe(const char *link_rel, const char *target) {
+    if (!target || target[0] == '\0' || target[0] == '/') {
+        return false;
+    }
+    // Count directory components containing the link.
+    int depth = -1;
+    for (const char *p = link_rel; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        while (*p && *p != '/') {
+            p++;
+        }
+        depth++;
+    }
+    if (depth < 0) {
+        depth = 0;
+    }
+    for (const char *p = target; *p;) {
+        while (*p == '/') {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        const char *start = p;
+        while (*p && *p != '/') {
+            p++;
+        }
+        size_t len = (size_t) (p - start);
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            if (--depth < 0) {
+                return false;
             }
-            *p = '/';
+        } else if (!(len == 1 && start[0] == '.')) {
+            depth++;
+        }
+    }
+    return true;
+}
+
+// Check each existing parent component of rel for symlinks that escape root.
+// Symlinks staying inside the extraction root (such as lib -> lib64) are
+// legitimate package payload paths and must remain usable.
+static bool archive_parent_has_symlink(const char *root, const char *rel) {
+    if (!root || !rel) {
+        return true;
+    }
+    char *root_real = realpath(root, NULL);
+    if (!root_real) {
+        root_real = strdup(root);
+        if (!root_real) {
+            return true;
+        }
+    }
+    char *full = build_string("%s/%s", root_real, rel);
+    if (!full) {
+        free(root_real);
+        return true;
+    }
+    size_t root_len = strlen(root_real);
+    bool unsafe = false;
+    for (char *p = full + root_len + 1; *p; p++) {
+        if (*p != '/') {
+            continue;
+        }
+        *p = '\0';
+        struct stat st;
+        if (lstat(full, &st) == 0 && S_ISLNK(st.st_mode)) {
+            char *resolved = realpath(full, NULL);
+            if (resolved) {
+                if (!archive_path_within_root(root_real, resolved)) {
+                    unsafe = true;
+                }
+                free(resolved);
+            } else {
+                char link[PATH_MAX];
+                ssize_t len = readlink(full, link, sizeof(link) - 1);
+                if (len <= 0) {
+                    unsafe = true;
+                } else {
+                    link[len] = '\0';
+                    const char *link_rel = full + root_len + 1;
+                    if (!archive_relative_target_safe(link_rel, link)) {
+                        unsafe = true;
+                    }
+                }
+            }
+        }
+        *p = '/';
+        if (unsafe) {
+            break;
         }
     }
     free(full);
-    return found;
+    free(root_real);
+    return unsafe;
 }
 
 static void archive_extract_fn(Archive *data, const char *path, bool all) {
