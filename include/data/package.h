@@ -47,19 +47,6 @@ typedef struct {
 Package* package_new();
 
 /**
- * @brief Compares two package version strings.
- *
- * Performs a version-aware comparison of two version strings, treating
- * numeric components numerically and alphabetic components case-insensitively.
- *
- * @param a The first version string.
- * @param b The second version string.
- * @return A negative value if a is older than b, zero if equal, or a positive
- *         value if a is newer than b.
- */
-int package_version_compare(const char* a, const char* b);
-
-/**
  * @brief Loads a package from a specified file.
  *
  * This function reads the contents of the file located at the given path

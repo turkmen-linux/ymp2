@@ -114,8 +114,7 @@ visible Package *repository_get(Repository *repo, const char *name, bool is_sour
             best = pkg;
             continue;
         }
-        int cmp = package_version_compare(pkg->version, best->version);
-        if (cmp > 0 || (cmp == 0 && pkg->release > best->release)) {
+        if (pkg->release > best->release) {
             best = pkg;
         }
     }

@@ -212,10 +212,6 @@ static bool package_is_upgrade(Package *candidate, Package *installed) {
     if (!candidate || !installed) {
         return false;
     }
-    int cmp = package_version_compare(candidate->version, installed->version);
-    if (cmp != 0) {
-        return cmp > 0;
-    }
     return candidate->release > installed->release;
 }
 
