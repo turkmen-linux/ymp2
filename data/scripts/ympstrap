@@ -40,11 +40,12 @@ function fetch_pkg(){
 
 function pkginst(){
     mkdir "$output"/tmp/ -p
+    chmod 1777 "$output"/tmp/
     cd "$output"/tmp/
     unzip "$1" >/dev/null
     cd "$output"
     tar -xf "$output"/tmp/data.tar.*
-    rm -rf "$output"/tmp
+    rm -rf "$output"/tmp/*
 }
 # Stage 1 download repo
 mkdir "$output"/var/lib/ymp/{index,packages,sources.list.d,gpg}/ -p
