@@ -252,7 +252,10 @@ static void *handle_client(void *arg) {
     free(arg);
     if (!client_allowed(client_fd)) {
         const char *denied = "HTTP/1.1 403 Forbidden\n\n";
-        (void) write(client_fd, denied, strlen(denied));
+        int rc = write(client_fd, denied, strlen(denied));
+        if (rc < 0) {
+            perror("write");
+        }
         close(client_fd);
         return NULL;
     }
@@ -412,7 +415,7 @@ static int httpd(char **args) {
         close(fd);
         return 1;
     }
-    if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &(int) { 1 }, sizeof(int)) < 0) {
+    if (setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &(int){ 1 }, sizeof(int)) < 0) {
         perror("setsockopt(SO_REUSEPORT) failed");
     }
     if (bind(fd, (struct sockaddr *) &addr, sizeof(struct sockaddr_in)) < 0) {

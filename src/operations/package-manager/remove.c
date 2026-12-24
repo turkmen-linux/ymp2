@@ -15,9 +15,8 @@
 #include <utils/file.h>
 #include <utils/jobs.h>
 #include <utils/string.h>
-#include <utils/yaml.h>
-
 #include <utils/sysconf.h>
+#include <utils/yaml.h>
 
 // Only remove package-relative paths that contain no ".." components.
 static bool remove_path_is_safe(const char *path) {

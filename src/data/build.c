@@ -241,6 +241,7 @@ visible int ympbuild_run_function(ympbuild *ymp, const char *name) {
             free(envs[0]);
             free(envs[1]);
             _exit(1);
+            return 1;
         }
         execve(args[0], args, envs);
         warning(_("Failed to execute build command.\n"));
@@ -621,7 +622,7 @@ static char **get_uses(ympbuild *ymp) {
     array *flag = array_new();
 
     // Check if the retrieved uses string is not empty
-    if (strlen(uses) > 0) {
+    if (uses && strlen(uses) > 0) {
         // Split the uses string by spaces and add the resulting tokens to the flag array
         char **parts = split(uses, " ");
         if (parts) {

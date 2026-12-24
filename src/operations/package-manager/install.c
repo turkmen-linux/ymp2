@@ -17,9 +17,8 @@
 #include <utils/jobs.h>
 #include <utils/process.h>
 #include <utils/string.h>
-#include <utils/yaml.h>
-
 #include <utils/sysconf.h>
+#include <utils/yaml.h>
 
 static int download_cb(Package *p, int num) {
     Repository *r = (Repository *) p->repo;

@@ -60,7 +60,7 @@ visible void operation_manager_unref(OperationManager *manager) {
 Operation visible get_operation_by_name(OperationManager *manager, const char *name) {
     // Return an empty operation when lookup arguments are invalid.
     if (!manager || !name) {
-        return (Operation) { 0 };
+        return (Operation){ 0 };
     }
     for (size_t i = 0; i < manager->length; i++) {
         if (strcmp(manager->operations[i].name, name) == 0) {
@@ -81,7 +81,7 @@ Operation visible get_operation_by_name(OperationManager *manager, const char *n
             free(alias);
         }
     }
-    return (Operation) { 0 };
+    return (Operation){ 0 };
 }
 
 void visible operation_register(OperationManager *manager, Operation new_op) {

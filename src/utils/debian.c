@@ -406,6 +406,9 @@ visible char *find_debian_pkgname_from_catalog(const char *fname) {
         return strdup("");
     }
     char *tmp = strdup(fname);
+    if(!tmp){
+        return NULL;
+    }
     char *sep = strchr(tmp, '|');
     if (sep) {
         *sep = '\0';
@@ -497,9 +500,15 @@ static bool gzip_decompress_file(const char *src, const char *dst) {
 // rewrite the local catalog as "source : binary1 binary2" lines.
 visible bool debian_update_catalog(void) {
     char *mirror = strdup(get_value("mirror"));
-    if (!mirror || strlen(mirror) == 0) {
+    if(!mirror){
+        return false;
+    }
+    if (strlen(mirror) == 0) {
         free(mirror);
         mirror = strdup("https://ftp.debian.org/debian/");
+        if(!mirror){
+            return false;
+        }
     }
     size_t mlen = strlen(mirror);
     while (mlen > 0 && mirror[mlen - 1] == '/') {
@@ -709,7 +718,8 @@ static bool create_debian_sysconf_hook(const char *path, const char *name) {
         "    if [ -x \"$hook\" ]; then exec \"$hook\" \"$@\"; fi\n"
         "    ;;\n"
         "esac\n"
-        "exit 0\n", name);
+        "exit 0\n",
+        name);
     if (!sysconfdir || !hook || !script) {
         free(sysconfdir);
         free(hook);
